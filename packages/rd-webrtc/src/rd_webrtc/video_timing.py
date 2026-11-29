@@ -1,16 +1,17 @@
 """Capture clock correlation for each RTP stream in one peer connection."""
 
-import struct
 import time
 
-CHANNEL = "rd-video-clock-v1"
-VIEWS = ("front", "back", "left", "right")
-RATE = 90_000
-MASK = (1 << 32) - 1
-PROBE = struct.Struct("!Q")
-ANCHOR = struct.Struct("!BI")  # view index, RTP clock at the instant of reply
-SYNC_TTL = 5.0
-MAX_PROBE_ERROR_S = 0.050
+from rd_core.video_clock_protocol import (
+    ANCHOR,
+    CHANNEL,
+    MASK,
+    MAX_PROBE_ERROR_S,
+    PROBE,
+    RATE,
+    SYNC_TTL,
+    VIEWS,
+)
 
 
 class PublisherTiming:

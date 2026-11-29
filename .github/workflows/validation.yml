@@ -48,7 +48,7 @@ jobs:
           systemd-analyze verify --man=no --generators=no deploy/systemd/*.service
       - name: Run software regression tests
         run: uv run --no-sync pytest -q tests --junitxml=artifacts/pytest.xml
-      - name: Build six wheels from clean source archives
+      - name: Build application and shared wheels from clean source archives
         run: uv run --no-sync python scripts/build_wheels.py --output-dir artifacts/wheels
       - name: Install and exercise each application independently
         run: uv run --no-sync python scripts/verify_wheels.py --wheels artifacts/wheels --output artifacts/wheel-acceptance.json

@@ -1,2 +1,2 @@
-# Build backend used for the verified six-wheel release pipeline.
+# Build backend used for the verified workspace wheel release pipeline.
 setuptools==84.2.1

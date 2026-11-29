@@ -560,9 +560,13 @@ class DrivingSettings:
     video: VideoSafetySettings = field(default_factory=VideoSafetySettings)
     low_latency_vp8: bool = False
     feedback: DrivingFeedbackSettings = field(default_factory=DrivingFeedbackSettings)
+    media_backend: Literal["aiortc", "gstreamer"] = "aiortc"
+    gstreamer_latency_ms: int = 50
 
     def validate(self):
         validate_client(self)
+        if type(self.gstreamer_latency_ms) is not int or not 0 <= self.gstreamer_latency_ms <= 5000:
+            raise ValueError("gstreamer_latency_ms must be an integer in 0..5000")
 
 
 def validate_client(settings):

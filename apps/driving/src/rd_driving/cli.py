@@ -12,13 +12,29 @@ def parse_args(argv=None):
     return client_arguments(DrivingSettings, "driving", argv)
 
 
-def check_config(settings):
+def check_config(settings, *, check_video_backend=True):
     from rd_quic.client import check_control_config
-    from rd_webrtc.signaling import check_media_config
 
     settings.validate()
     check_control_config(settings.network, settings.credentials)
-    check_media_config(settings.network, settings.credentials)
+    if settings.media_backend == "aiortc":
+        from rd_webrtc.signaling import check_media_config
+
+        check_media_config(settings.network, settings.credentials)
+    elif check_video_backend:
+        try:
+            from rd_gst_media.session import check_receiver_config
+        except ModuleNotFoundError as exc:
+            if exc.name != "rd_gst_media":
+                raise
+            raise ConfigError(
+                "install rd-driving[gstreamer] for this media backend"
+            ) from exc
+        check_receiver_config(settings.network, settings.credentials)
+    else:
+        from rd_core.media_signaling import check_signaling_config
+
+        check_signaling_config(settings.network, settings.credentials)
 
 
 def main(argv=None):
@@ -29,7 +45,7 @@ def main(argv=None):
     settings = args.loaded.value
     configure_logging(settings.logging.level, directory=settings.logging.directory)
     try:
-        check_config(settings)
+        check_config(settings, check_video_backend=args.check_config)
         if args.check_config:
             print(
                 "Configuration, credentials and TLS are valid; no devices or GUI opened."

@@ -17,6 +17,7 @@ class Frame:
     generation: int = 0
     source: VideoSource | None = None
     captured_at: float | None = None  # estimated in the receiver's monotonic clock
+    pixel_format: str = "bgr24"
 
     def fresh(self, max_age_s: float, *, now: float | None = None) -> bool:
         age = (time.monotonic() if now is None else now) - self.received_at
@@ -24,10 +25,10 @@ class Frame:
 
 
 class FrameBuffer:
-    """One latest frame per view, copied once on publication.
+    """One latest frame per view, with immutable pixels.
 
-    The producer retains ownership of its input. Readers retain a readonly
-    snapshot and must make an explicit copy if they need to change its pixels.
+    BGR input is copied into a snapshot. Packed RGB from a decoder is already
+    backed by immutable bytes. Readers can retain snapshots across updates.
     Generation tokens prevent late callbacks from reviving a closed session.
     """
 
@@ -91,12 +92,9 @@ class FrameBuffer:
         source=None,
         captured_at=None,
     ):
-        if track_id not in self.positions:
-            raise ValueError("unknown camera view")
-        with self._lock:
-            generation = self._generation if generation is None else generation
-            if generation != self._generation:
-                return False
+        generation = self._publication_generation(track_id, generation)
+        if generation is None:
+            return False
         if (
             not isinstance(frame, np.ndarray)
             or frame.dtype != np.uint8
@@ -113,21 +111,83 @@ class FrameBuffer:
         owned.flags.writeable = False
         readonly = owned.view()
         readonly.flags.writeable = False
+        return self._publish(
+            track_id, readonly, "bgr24", received_at, generation, source, captured_at
+        )
+
+    def put_rgb(
+        self,
+        track_id,
+        data,
+        *,
+        width,
+        height,
+        stride,
+        generation=None,
+        received_at=None,
+        source=None,
+        captured_at=None,
+    ):
+        generation = self._publication_generation(track_id, generation)
+        if generation is None:
+            return False
+        if (
+            not isinstance(data, bytes)
+            or width <= 0
+            or height <= 0
+            or stride != width * 3
+            or len(data) != height * stride
+        ):
+            raise ValueError("expected packed RGB24 bytes")
+        received_at = time.monotonic() if received_at is None else received_at
+        if not math.isfinite(received_at):
+            raise ValueError("invalid receive timestamp")
+        pixels = np.frombuffer(data, dtype=np.uint8).reshape(height, width, 3)
+        return self._publish(
+            track_id, pixels, "rgb24", received_at, generation, source, captured_at
+        )
+
+    def _publication_generation(self, track_id, generation):
+        if track_id not in self.positions:
+            raise ValueError("unknown camera view")
+        with self._lock:
+            if generation is None or generation == self._generation:
+                return self._generation
+            return None
+
+    def _publish(
+        self,
+        track_id,
+        pixels,
+        pixel_format,
+        received_at,
+        generation,
+        source,
+        captured_at,
+    ):
         with self._lock:
             if generation != self._generation:
                 return False
             previous = self._frames[track_id]
             self._frames[track_id] = Frame(
-                previous.id + 1, readonly, received_at, generation, source, captured_at
+                previous.id + 1,
+                pixels,
+                received_at,
+                generation,
+                source,
+                captured_at,
+                pixel_format,
             )
         self._changed()
         return True
 
-    def invalidate_source(self, source, *, generation):
+    def invalidate_source(self, source, *, generation, view=None):
         with self._lock:
             if generation != self._generation:
                 return False
-            for name, frame in self._frames.items():
+            names = self.positions if view is None else (view,)
+            for name in names:
+                frame = self._frames[name]
                 if frame.source == source:
                     self._frames[name] = Frame(id=frame.id + 1, generation=generation)
         self._changed()

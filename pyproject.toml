@@ -15,12 +15,14 @@ members = [
     "apps/vehicle",
     "apps/server",
     "packages/rd-core",
+    "packages/rd-gst-media",
     "packages/rd-webrtc",
     "packages/rd-quic",
 ]
 
 [tool.uv.sources]
 rd-core = { workspace = true }
+rd-gst-media = { workspace = true }
 rd-webrtc = { workspace = true }
 rd-quic = { workspace = true }
 

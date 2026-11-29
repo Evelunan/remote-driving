@@ -31,6 +31,8 @@ uv run --package rd-driving rd-driving --config configs/driving.yaml --connect
 
 [配置示例](../../configs/driving.yaml) 需要部署方提供 CA 文件与 `RD_OPERATOR_TOKEN`。`--dump-config` 不读取秘密值；`--check-config` 校验配置、凭据和 TLS，不启动 GUI 或打开 USB。默认打开会话选择页面。`--connect` 或同时提供 `--session 1234 --room 1234` 会直接进入所选会话的工作台，初始只连接状态，视频与控制由驾驶员分别开启。会话和房间是独立资源 ID，真实授权由服务端核验，页面确认参数不代表认证成功。
 
+接收 GStreamer 车端的 H.264 画面时，安装 `rd-driving[gstreamer]` 和系统 GStreamer 运行时，再设置 `--set media_backend=gstreamer`。默认使用现有 aiortc 接收方式。可先在启动参数中加 `--check-config` 验证所需插件，再启动工作台并点「连接视频」。GStreamer 接收时可用 `--set gstreamer_latency_ms=50` 调整 RTP 抖动缓冲，单位为毫秒，默认 50。[媒体运行时](../../docs/h264-gstreamer-media-plan.zh-CN.md)
+
 正式入口使用 `rd_core` 不可变配置和 v2 QUIC 客户端；旧模块内 YAML 与单例加载器已删除。USB VID/PID、界面主题/尺寸/刷新周期、网络及凭据引用均由同一配置实例注入，优先级和迁移字段见[配置说明](../../docs/configuration.zh-CN.md)。
 
 输入在 USB 读取完成时记录采样时间，经最新值队列按固定周期发送。输入过期或执行回执持续超时会停止发送并触发超时保护。「发送中」与「指令确认」分别显示驾驶端发送和底盘接口执行状况。底盘实际状态由独立反馈提供。

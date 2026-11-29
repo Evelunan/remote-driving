@@ -193,11 +193,17 @@ class MultiVideoWidget(QWidget):
                     callback = lambda f=frame: self._video_gate.observe(
                         f.id, f.received_at, f.source, captured_at=f.captured_at
                     )
+                pixel_format = (
+                    {"pixel_format": frame.pixel_format}
+                    if frame.pixel_format != "bgr24"
+                    else {}
+                )
                 self._displays[cam].update_frame(
                     frame.frame,
                     frame.id,
                     on_presented=callback,
                     captured_at=frame.captured_at,
+                    **pixel_format,
                 )
             elif self._availability[cam] != state:
                 if cam == self._primary_view and self._video_gate is not None:

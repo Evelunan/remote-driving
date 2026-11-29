@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rd-gst-media"
+version = "0.2.0"
+description = "Independent GStreamer H.264 media endpoints for remote driving"
+requires-python = ">=3.10.12"
+dependencies = ["rd-core==0.2.0"]
+
+[project.scripts]
+rd-vehicle-h264 = "rd_gst_media.vehicle:main"
+
+[tool.uv.sources]
+rd-core = { workspace = true }
+
+[tool.setuptools.packages.find]
+where = ["src"]

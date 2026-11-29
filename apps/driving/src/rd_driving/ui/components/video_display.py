@@ -1,4 +1,4 @@
-"""Paint the latest BGR frame when Qt presents this view."""
+"""Paint the latest video frame when Qt presents this view."""
 
 import time
 
@@ -56,7 +56,13 @@ class VideoDisplay(QWidget):
         self.update()
 
     def update_frame(
-        self, frame: np.ndarray, frame_id: int, *, on_presented=None, captured_at=None
+        self,
+        frame: np.ndarray,
+        frame_id: int,
+        *,
+        on_presented=None,
+        captured_at=None,
+        pixel_format="bgr24",
     ) -> None:
         if frame is None or frame_id == self._last_frame_id:
             return
@@ -65,9 +71,11 @@ class VideoDisplay(QWidget):
         if frame.flags.writeable or not frame.flags.c_contiguous:
             frame = frame.copy(order="C")
         height, width = frame.shape[:2]
-        image = QImage(
-            frame.data, width, height, frame.strides[0], QImage.Format.Format_BGR888
-        )
+        image_format = {
+            "bgr24": QImage.Format.Format_BGR888,
+            "rgb24": QImage.Format.Format_RGB888,
+        }[pixel_format]
+        image = QImage(frame.data, width, height, frame.strides[0], image_format)
         if image.isNull():
             return
         self._image = image

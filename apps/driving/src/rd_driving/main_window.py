@@ -20,14 +20,14 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from rd_core.configuration import load_config
+from rd_core.configuration import ConfigError, load_config
 from rd_core.logging import get_logger
 from rd_core.settings import DrivingSettings
 from rd_core.video_safety import VideoGate
 
 from rd_driving.branding import APP_NAME, APP_NAME_EN, VERSION
 from rd_driving.factories import UIFactory
-from rd_driving.infrastructure.video import FrameBuffer, WebRTCReceiver
+from rd_driving.infrastructure.video import FrameBuffer
 from rd_driving.infrastructure.workers import (
     ControlSystemThread,
     SignalBridge,
@@ -44,6 +44,14 @@ CONTROL_IN_PROGRESS = {
     "starting", "retrying", "waiting_device", "waiting_input", "waiting_neutral",
     "waiting_channel", "waiting_vehicle", "waiting_control_window", "channel_busy", "active",
 }
+
+
+def __getattr__(name):
+    if name == "WebRTCReceiver":
+        from rd_driving.infrastructure.video import WebRTCReceiver
+
+        return WebRTCReceiver
+    raise AttributeError(name)
 
 
 class MainWindow(QMainWindow):
@@ -513,22 +521,67 @@ class MainWindow(QMainWindow):
 
     def _start_video(self):
         self._media_generation += 1
-        receiver = WebRTCReceiver(
-            self._room, self.settings.network, self.settings.credentials,
-            video_policy=self.settings.video,
-            low_latency_vp8=self.settings.low_latency_vp8,
+        room, network, credentials = (
+            self._room, self.settings.network, self.settings.credentials
         )
+        using_gstreamer = self.settings.media_backend == "gstreamer"
+        if using_gstreamer:
+            try:
+                from rd_gst_media.session import GStreamerReceiver
+            except ModuleNotFoundError as exc:
+                if exc.name != "rd_gst_media":
+                    raise
+                raise ConfigError(
+                    "install rd-driving[gstreamer] for this media backend"
+                ) from exc
+            receiver = GStreamerReceiver(
+                room,
+                network,
+                credentials,
+                video_policy=self.settings.video,
+                latency_ms=self.settings.gstreamer_latency_ms,
+            )
+        else:
+            receiver_class = getattr(sys.modules[__name__], "WebRTCReceiver")
+            receiver = receiver_class(
+                room, network, credentials,
+                video_policy=self.settings.video,
+                low_latency_vp8=self.settings.low_latency_vp8,
+            )
         generation = self.fb.begin_session()
-        receiver.on_frame(
-            lambda track_id, frame, source, captured_at=None: self.fb.put(
-                track_id,
-                frame,
-                source=source,
-                generation=generation,
-                captured_at=captured_at,
-            ),
-            include_capture_time=True,
-        )
+
+        if using_gstreamer:
+            def on_frame(track_id, frame, source, captured_at=None):
+                self.fb.put_rgb(
+                    track_id,
+                    frame.data,
+                    width=frame.width,
+                    height=frame.height,
+                    stride=frame.stride,
+                    source=source,
+                    generation=generation,
+                    captured_at=captured_at,
+                )
+
+            def invalidate_track(view, source):
+                if (
+                    self.fb.invalidate_source(source, generation=generation, view=view)
+                    and view == self.settings.video.primary_view
+                ):
+                    self.video_gate.invalidate("picture_unavailable", source=source)
+
+            receiver.on_track_invalidate(invalidate_track)
+        else:
+            def on_frame(track_id, frame, source, captured_at=None):
+                self.fb.put(
+                    track_id,
+                    frame,
+                    source=source,
+                    generation=generation,
+                    captured_at=captured_at,
+                )
+
+        receiver.on_frame(on_frame, include_capture_time=True)
 
         def invalidate(source):
             if self.fb.invalidate_source(source, generation=generation):
@@ -584,7 +637,9 @@ class MainWindow(QMainWindow):
         try:
             self._start_video()
         except Exception as exc:  # noqa: BLE001 - isolate video startup from the session
-            logger.error("视频启动失败 (%s)", type(exc).__name__)
+            logger.error(
+                "视频启动失败 (%s)", exc if isinstance(exc, ConfigError) else type(exc).__name__
+            )
             self._reset_media("video_start_failed")
             self._schedule_media_retry()
 

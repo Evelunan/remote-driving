@@ -6,6 +6,7 @@ import threading
 
 from PyQt6.QtCore import QThread, pyqtSignal
 from rd_core.async_compat import Runner
+from rd_core.configuration import ConfigError
 from rd_core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -50,6 +51,9 @@ class WebRTCReceiverThread(QThread):
                 runner.run(self._main())
         except asyncio.CancelledError:
             pass
+        except ConfigError as exc:
+            logger.error("Video worker configuration failed (%s)", exc)
+            self.error_occurred.emit("视频服务配置错误：" + str(exc))
         except Exception as exc:  # noqa: BLE001 - sanitize the thread boundary
             logger.error("Video worker failed (%s)", type(exc).__name__)
             self.error_occurred.emit("视频服务失败：" + type(exc).__name__)

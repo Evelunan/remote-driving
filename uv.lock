@@ -10,6 +10,7 @@ resolution-markers = [
 members = [
     "rd-core",
     "rd-driving",
+    "rd-gst-media",
     "rd-quic",
     "rd-server",
     "rd-vehicle",
@@ -868,6 +869,7 @@ dependencies = [
     { name = "exceptiongroup", marker = "python_full_version < '3.11'" },
     { name = "pyyaml" },
     { name = "taskgroup", marker = "python_full_version < '3.11'" },
+    { name = "websockets" },
 ]
 
 [package.metadata]
@@ -876,6 +878,7 @@ requires-dist = [
     { name = "exceptiongroup", marker = "python_full_version < '3.11'", specifier = ">=1" },
     { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "taskgroup", marker = "python_full_version < '3.11'", specifier = ">=0.2.2,<0.3" },
+    { name = "websockets", specifier = "==16.0" },
 ]
 
 [[package]]
@@ -896,6 +899,11 @@ dependencies = [
     { name = "websockets" },
 ]
 
+[package.optional-dependencies]
+gstreamer = [
+    { name = "rd-gst-media" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "aioquic", specifier = ">=1.3.0" },
@@ -905,10 +913,23 @@ requires-dist = [
     { name = "pyqt6", specifier = ">=6.10.2" },
     { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "rd-core", editable = "packages/rd-core" },
+    { name = "rd-gst-media", marker = "extra == 'gstreamer'", editable = "packages/rd-gst-media" },
     { name = "rd-quic", editable = "packages/rd-quic" },
     { name = "rd-webrtc", extras = ["opencv"], editable = "packages/rd-webrtc" },
     { name = "websockets", specifier = ">=16.0" },
 ]
+provides-extras = ["gstreamer"]
+
+[[package]]
+name = "rd-gst-media"
+version = "0.2.0"
+source = { editable = "packages/rd-gst-media" }
+dependencies = [
+    { name = "rd-core" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "rd-core", editable = "packages/rd-core" }]
 
 [[package]]
 name = "rd-quic"

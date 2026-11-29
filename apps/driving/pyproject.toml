@@ -21,6 +21,9 @@ dependencies = [
     "websockets>=16.0",
 ]
 
+[project.optional-dependencies]
+gstreamer = ["rd-gst-media==0.2.0"]
+
 [project.scripts]
 rd-driving = "rd_driving.cli:main"
 
