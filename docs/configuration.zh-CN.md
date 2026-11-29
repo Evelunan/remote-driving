@@ -29,7 +29,7 @@ rd-server --config /path/server.yaml --services signaling --set signaling.port=8
 
 `vehicle` 才能发送 offer，`driving`/`viewer` 只能向车辆发送 answer；candidate 也只能在车辆与接收角色之间路由。每个房间最多一个车辆发布者，离开后其他已授权车辆才能加入。服务端在 joined/new_peer 中提供真实角色，接收端只接受本房间车辆的 offer。`viewer` 可以访问被授予的视频房间，但其角色不能用于取得驾驶控制权。中继独立校验驾驶身份和控制会话。服务端总是根据连接填充消息 `from`；指定 `to` 时，目标必须是同房间其他成员，非法目标不会变成广播。
 
-两端共用 `rd_webrtc.signaling.SignalingClient`：校验证书及主机名，非回环地址拒绝明文 WS；禁止重定向和隐式环境代理，避免令牌发送到其他目的地。TURN 用户名/口令从环境变量引用读取。加入房间必须收到确认，断线结束监听，不在旧连接上重试。`network.signaling_*` 控制消息大小、ping、发送及关闭超时，`register_timeout_s` 限定连接与加入房间时间，`reconnect_delay_s` 控制重连间隔。固定 websockets 16.0 并测试禁止重定向的适配点。
+两套媒体后端共用 `rd_core.media_signaling.SignalingClient`。传输校验证书及主机名，非回环地址要求 WSS，并禁用重定向和隐式环境代理。TURN 用户名和口令通过环境变量引用读取。加入房间必须收到确认，断线后的重试使用新连接。`network.signaling_*` 控制消息大小、ping、发送及关闭超时，`register_timeout_s` 限定连接与加入房间时间，`reconnect_delay_s` 控制重连间隔。固定 websockets 16.0 并测试禁止重定向的适配点。
 
 应用 DEBUG 日志不打开 WebSocket 传输层的报文/头部 DEBUG 输出，避免记录 Authorization。配置转储只显示环境变量引用；应用错误信息不包含令牌、SDP 或原始 YAML 行。
 
@@ -157,6 +157,8 @@ direnv exec . uv run --no-sync rd-vehicle --config configs/vehicle.single-camera
 主视角和画面健康提示使用 `video.primary_view`、`stale_frame_ms` 和 `recovery_ms`。控制会话通过 QUIC 独立认证并自动配对，视频配置只作用于媒体链路。详见[视频状态与控制授权](video-safety.zh-CN.md)。
 
 ## 可选视频链路优化
+
+独立 H.264 媒体由 Linux 车端的 `rd-vehicle-h264` 发布。驾驶端可设置 `media_backend: gstreamer` 接收，`gstreamer_latency_ms` 配置 RTP 抖动缓冲，默认 50 ms。原有车端命令仍用于控制与默认媒体。启用、验证和回退步骤见[独立 H.264 媒体链路](h264-gstreamer-media-plan.zh-CN.md#7-启动与回退操作)。
 
 车辆端可在 Linux 物理 PyAV 摄像头的 `cameras[]` 条目中加上 `capture_pixel_format: yuv420p` 进行对照。MJPEG 解码后直接转换为编码器所用的有限范围 YUV420P。默认 `bgr24`，OpenCV 和合成源继续输出 BGR。这个选项需要摄像头实际协商的宽高均为偶数。
 

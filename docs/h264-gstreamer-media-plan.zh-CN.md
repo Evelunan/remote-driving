@@ -1,6 +1,6 @@
 # 独立 H.264 媒体链路开发计划
 
-记录日期为 2026-11-29。本文为开发计划，H.264 媒体服务和接收器尚未实现。开发基线为 `main` 的 `300fd02`，本机原型面向 Intel Core i7-12700T、Linux V4L2 USB 相机和 VA-API，第一阶段覆盖局域网内一台车和一个驾驶端。
+记录日期为 2026-11-29。开发基线为 `main` 的 `300fd02`，本机验证面向 Intel Core i7-12700T、Linux V4L2 USB 相机和 VA-API。车辆媒体入口为 `rd-vehicle-h264`，驾驶端通过 `media_backend=gstreamer` 选择 H.264。两端沿用现有认证信令，当前默认媒体后端仍为 aiortc / VP8。
 
 ## 1. 目标与依据
 
@@ -21,7 +21,7 @@
 
 车端已通过 Ubuntu 软件源安装 `gstreamer1.0-vaapi`、`gstreamer1.0-plugins-bad`、`gstreamer1.0-nice` 和 `gir1.2-gst-plugins-bad-1.0`。系统 Python 实测可导入 `Gst`、`GstSdp`、`GstWebRTC` 和 `GstApp`，现有项目虚拟环境仍缺少 `gi`。实测硬编码使用 Intel `iHD` 驱动和 `/dev/dri/renderD128`。部署时还要核对媒体服务运行用户的设备访问权限。[Ubuntu Jammy VA 插件](https://packages.ubuntu.com/jammy/gstreamer1.0-vaapi)
 
-Windows 驾驶端使用与其架构匹配的 Windows GStreamer 发行版。在同一套运行环境中确认 `webrtcbin`、`rtph264depay`、`avdec_h264` 和 `appsink`，再验证绑定与现有 PyQt6 的兼容性。安装 GStreamer MSI 后，Python 仍需要兼容的绑定才能导入 `gi`。若选择 PyGObject，评估官方文档的 MSYS2 UCRT64 环境，并验证项目依赖是否能在该环境安装。首版使用常规安装方式，免安装打包暂缓。[GStreamer Windows 安装文档](https://gstreamer.freedesktop.org/documentation/installing/on-windows.html) · [PyGObject Windows 安装文档](https://pygobject.gnome.org/getting_started.html#windows) · [H.264 软件解码器](https://gstreamer.freedesktop.org/documentation/libav/avdec_h264.html)
+Windows x64 可以在现有原生 CPython 环境安装官方 `gstreamer-bundle`，PyGObject 与 GStreamer 插件由同一套 Python wheels 提供。驾驶端优先使用 `avdec_h264`，本机实际使用 `openh264dec`。Windows 环境需执行 `--check-config` 并实际收流验收。[GStreamer 官方发行](https://gstreamer.freedesktop.org/download/) · [Windows Python wheel](https://pypi.org/project/gstreamer-python/1.28.9/) · [H.264 软件解码器](https://gstreamer.freedesktop.org/documentation/libav/avdec_h264.html)
 
 ## 2. 管线与进程
 
@@ -81,3 +81,61 @@ WebRTC → 每路 RTP 解包 → H.264 解码 → appsink → 最新帧 → Qt �
 - **时延口径。** 记录采集到编码、RTP 到解码、解码到绘制的分段耗时。软件端到端测量以同一帧关联和有效的跨主机时钟映射为基础。物理显示延迟可用高速相机同时拍摄光源和驾驶端显示屏测量。[现有测量口径](video-performance.zh-CN.md#时间与统计口径)
 - **恢复。** 在四路负载下检查相机拔插、网络丢包和乱序、信令断开、媒体进程异常退出。验证完整关键帧恢复、迟到帧丢弃、相机句柄释放、重连资源回收和界面状态。选定部署参数前报告 CPU 收益、延迟变化和画质取舍。
 - **回退。** 部署时选择一个媒体服务及与之匹配的驾驶端接收器。回退按停止 H.264 服务、确认摄像头已释放、恢复现用 VP8 服务及接收方式的顺序执行。控制进程通过独立入口运行。[车辆进程入口](process-isolation.zh-CN.md#配置和使用)
+
+## 6. 本机验收结果
+
+2026-11-29 在 Intel Core i7-12700T 主机上，以同一组四台 USB 摄像头、MJPEG 640×480@30 FPS、认证 WSS 和 Qt 离屏绘制测试。每个配置预热 4 秒，测量 10 秒，重复三次。下表为各轮中位数或注明的范围。[原始测试报告](../benchmarks/results/h264-local-20261129.json)
+
+| 本机配置 | 整进程 CPU | 每路 RTP 载荷 | 前视绘制年龄 P50 / P95 / P99 | 前视首帧 | 各路绘制 FPS 范围 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 当前 VP8，启用 `low_latency_vp8` | 173.02% | 686.0 kbps | 16.6 / 24.1 / 28.9 ms | 420 ms | 30.00–30.10 |
+| H.264，750 kbps / 50 ms 缓冲 | 149.01% | 758.3 kbps | 55.1 / 63.4 / 67.5 ms | 903 ms | 29.99–30.10 |
+| H.264，680 kbps / 10 ms 缓冲 | 143.23% | 687.1 kbps | 54.8 / 62.4 / 65.9 ms | 875 ms | 29.96–30.09 |
+
+CPU 的 100% 为一个逻辑核，含同一进程里的采集、编码、收发、解码和 Qt。VP8 从 PyAV 读取完成计时，H.264 从 V4L2/GStreamer PTS 计时。这两个采集时点有差异，表中数据无法分解编码器、接收缓冲和采集计时对差值的各自贡献。10 ms 缓冲复测的前视 P95 只比 50 ms 试验低约 1 ms，两组 H.264 的目标码率也不同。画质和物理显示延迟待跨机器验收。
+
+- **连续运行。** 四路各绘制 30.03 FPS，60 秒内没有超过 500 ms 的绘制间隔。测试退出后四台相机都已释放。
+- **网络受损。** 在隔离的 Linux 网络命名空间注入 8 ms 延时、3 ms 抖动、1% 丢包、3% 乱序和 5 Mbps 限速。20 秒内四路持续恢复出帧，前视 26.34 FPS，P95 约 127 ms。后视和右视分别出现 3 次和 2 次超过 500 ms 的绘制间隔。
+- **恢复与隔离。** 本机验证了 WSS 断线后重连、前视恢复、缺失的辅助相机恢复时健康视角继续收流，以及驾驶端 RTCP PLI 触发 VA-API IDR。媒体 WSS 中断期间，独立 QUIC 通道持续向模拟底盘交付新指令并获得回执。
+
+使用仓库完整开发环境可重跑四路本机对照。H.264 测试所用 Python 要能导入车端系统 PyGObject。
+
+```bash
+.venv/bin/python scripts/benchmark_h264.py --backend vp8 --config configs/vehicle.lan.yaml --warmup 4 --seconds 10 --output artifacts/vp8-local.json
+.venv/bin/python scripts/benchmark_h264.py --backend h264 --config configs/vehicle.lan.yaml --warmup 4 --seconds 10 --output artifacts/h264-local.json
+```
+
+当前 H.264 可显式启用，默认继续使用 VP8。Windows 收流、跨机器画质和物理显示延迟由实机联调确认后再评估默认切换。现场局域网配置无 TURN。
+
+## 7. 启动与回退操作
+
+### Linux 车端
+
+在仓库根目录创建独立虚拟环境，使用系统 Python 读取系统安装的 PyGObject。命令沿用车辆配置里的房间、证书和令牌环境变量名。
+
+```bash
+uv venv --python /usr/bin/python3 --system-site-packages .rd-runtime/h264-venv
+uv pip install --python .rd-runtime/h264-venv/bin/python -e packages/rd-core -e packages/rd-gst-media
+export GST_VAAPI_DRM_DEVICE=/dev/dri/renderD128 LIBVA_DRIVER_NAME=iHD
+.rd-runtime/h264-venv/bin/rd-vehicle-h264 --config configs/vehicle.lan.yaml --view front --check-config
+.rd-runtime/h264-venv/bin/rd-vehicle-h264 --config configs/vehicle.lan.yaml --view front
+```
+
+省略 `--view front` 会发布配置中的四路。每路默认 CBR 750 kbps，可用 `--bitrate-kbps` 更改。驾驶端 RTP 抖动缓冲默认 50 ms，可用 `--set gstreamer_latency_ms=<毫秒>` 更改。H.264 启动前释放原媒体组件占用的相机。已有控制组件可通过 `rd-vehicle --config configs/vehicle.lan.yaml --components control` 独立启动。
+
+作为服务运行时，可将 H.264 环境安装到 `/opt/remote-driving/<实例>/h264-venv`，用对应的 `/etc/remote-driving/<实例>-h264.env` 设置 `RD_CONFIG` 的绝对路径、配置中引用的令牌变量和 VA-API 环境变量。服务以 `rd-vehicle` 用户运行，依赖 `video` 和 `render` 组访问摄像头和渲染设备。报错并退出时由 systemd 重启。[车端媒体服务模板](../deploy/systemd/rd-vehicle-h264@.service)
+
+### Windows 驾驶端
+
+在原生 64 位 Windows PowerShell 中进入仓库根目录。使用与仓库配置匹配的原生 Python 及 `uv`，并先准备 `configs/driving.lan.yaml` 引用的 CA 文件和 `RD_OPERATOR_TOKEN`。
+
+```powershell
+uv sync --locked --package rd-driving --extra gstreamer
+uv pip install --python .\.venv\Scripts\python.exe --index-url https://pypi.org/simple "gstreamer-bundle==1.28.9"
+.\.venv\Scripts\rd-driving.exe --config configs\driving.lan.yaml --set media_backend=gstreamer --check-config
+.\.venv\Scripts\rd-driving.exe --config configs\driving.lan.yaml --set media_backend=gstreamer --connect
+```
+
+进入工作台后点「连接视频」。单路先核对前视画面、视角标签和延迟显示，再启用四路检查画面映射。沿用原配置的控制、证书和身份校验。
+
+回退时先关闭 H.264 车端进程，再运行 `rd-vehicle --config configs/vehicle.lan.yaml --components media`。驾驶端移除 `--set media_backend=gstreamer` 后重新启动车辆会话并连接视频。

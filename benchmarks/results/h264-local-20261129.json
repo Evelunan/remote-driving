@@ -1,0 +1,4088 @@
+{
+  "schema": "rd-h264-local-acceptance/1",
+  "date": "2026-11-29",
+  "cpu": "Intel Core i7-12700T",
+  "gpu": "Intel Alder Lake-S GT1 [8086:4680], i915 and iHD VA-API",
+  "host_os": "Ubuntu 22.04 Jammy",
+  "feature_commit": "291548a",
+  "test_scope": "same Linux host, four physical USB MJPEG cameras, authenticated WSS and Qt offscreen, no physical display or Windows client",
+  "comparison_notes": [
+    "Three 10-second rounds per configuration, after 4 seconds of warmup.",
+    "Initial order: VP8/H.264, H.264/VP8, VP8/H.264. Three H.264 fine-tuning repeats followed.",
+    "The short comparison ran on the implementation before the GStreamer 1.20 UPnP teardown fix. The 60-second and impaired-network runs include the fix.",
+    "CPU includes capture, encode, transport, decode, signaling and Qt in the same process. The two capture clocks have different origins.",
+    "Natural camera scenes and actual RTP payload bitrate were recorded. No controlled picture-quality or cross-host comparison was performed."
+  ],
+  "camera_handles_released_after_runs": true,
+  "summary": {
+    "vp8_lan": {
+      "median_process_cpu_percent_one_core": 173.02,
+      "median_front_paint_age_ms": {
+        "p50": 16.6,
+        "p95": 24.05,
+        "p99": 28.94
+      },
+      "median_front_first_paint_ms": 419.67,
+      "median_per_view_rtp_payload_kbps": 685.97,
+      "painted_fps_range": [
+        30.0,
+        30.1
+      ],
+      "total_paint_gaps_over_500ms": 0
+    },
+    "h264_750_50ms": {
+      "median_process_cpu_percent_one_core": 149.01,
+      "median_front_paint_age_ms": {
+        "p50": 55.12,
+        "p95": 63.4,
+        "p99": 67.53
+      },
+      "median_front_first_paint_ms": 903.47,
+      "median_per_view_rtp_payload_kbps": 758.31,
+      "painted_fps_range": [
+        29.99,
+        30.1
+      ],
+      "total_paint_gaps_over_500ms": 0
+    },
+    "h264_680_10ms": {
+      "median_process_cpu_percent_one_core": 143.23,
+      "median_front_paint_age_ms": {
+        "p50": 54.8,
+        "p95": 62.43,
+        "p99": 65.86
+      },
+      "median_front_first_paint_ms": 875.27,
+      "median_per_view_rtp_payload_kbps": 687.09,
+      "painted_fps_range": [
+        29.96,
+        30.09
+      ],
+      "total_paint_gaps_over_500ms": 0
+    }
+  },
+  "runs": {
+    "vp8_lan": [
+      {
+        "schema": "rd-h264-benchmark/1",
+        "valid": true,
+        "scope": "local WSS/WebRTC and Qt offscreen, no QUIC or driving hardware",
+        "cpu_scope": "one process including publisher, receiver, signaling and Qt",
+        "capture_age_scope": "source-clock estimate mapped through RTP; VP8 uses capture read completion, H.264 uses GStreamer V4L2/stream PTS; excludes physical display and exposure",
+        "rtp_bitrate_scope": "sender payload octets; VP8 samples most recent RTCP sender reports, H.264 samples local sender statistics",
+        "backend": "vp8",
+        "warmup_s": 4.0,
+        "platform": "Linux-6.8.0-149-generic-x86_64-with-glibc2.35",
+        "python": "3.10.12",
+        "qt_platform": "offscreen",
+        "input_config": "configs/vehicle.lan.yaml",
+        "camera_requests": {
+          "front": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.1:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": "pyav"
+          },
+          "back": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:1.1:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": "pyav"
+          },
+          "left": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.2:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": "pyav"
+          },
+          "right": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.3:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": "pyav"
+          }
+        },
+        "h264_target_kbps": null,
+        "h264_receiver_latency_ms": null,
+        "low_latency_vp8": true,
+        "duration_s": 10.000912233001145,
+        "process_cpu_percent_one_core": 173.38139557691701,
+        "runtime": {
+          "codec": "video/VP8",
+          "encoder": "libvpx",
+          "aiortc": "1.14.0",
+          "av": "16.1.0"
+        },
+        "views": {
+          "front": {
+            "first_paint_ms": 588.2649489994947,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 301,
+              "fps": 30.09725442912659,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                31.0,
+                0.0
+              ]
+            },
+            "painted": {
+              "count": 301,
+              "fps": 30.09725442912659,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                31.0,
+                0.0
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 301,
+              "p50": 15.251030776198604,
+              "p95": 22.354708777129417,
+              "p99": 28.29777777878917,
+              "max": 40.01102466645534
+            },
+            "paint_capture_age_ms": {
+              "count": 301,
+              "p50": 16.5952566658234,
+              "p95": 24.04696599842282,
+              "p99": 28.940191776200663,
+              "max": 42.353545666628634
+            },
+            "paint_gaps_ms": {
+              "count": 302,
+              "p50": 33.09341000021959,
+              "p95": 44.02761014971475,
+              "p99": 53.4562067301522,
+              "max": 68.71110600150132
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 721.9157034227242
+          },
+          "back": {
+            "first_paint_ms": 590.3576979999343,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 301,
+              "fps": 30.09725442912659,
+              "per_second_fps": [
+                31.0,
+                29.0,
+                30.0,
+                30.0,
+                31.0,
+                29.0,
+                31.0,
+                30.0,
+                29.0,
+                31.0,
+                0.0
+              ]
+            },
+            "painted": {
+              "count": 301,
+              "fps": 30.09725442912659,
+              "per_second_fps": [
+                31.0,
+                29.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                31.0,
+                29.0,
+                30.0,
+                1096.2111639731988
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 301,
+              "p50": 17.041202778273146,
+              "p95": 24.126516220349004,
+              "p99": 29.806575668771984,
+              "max": 34.12111277793883
+            },
+            "paint_capture_age_ms": {
+              "count": 301,
+              "p50": 18.01808910931868,
+              "p95": 25.06755722060916,
+              "p99": 30.123802107482334,
+              "max": 34.89484677811561
+            },
+            "paint_gaps_ms": {
+              "count": 302,
+              "p50": 33.44351550003921,
+              "p95": 42.038039000999554,
+              "p99": 45.526226740275895,
+              "max": 61.58465599946794
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 650.2294044698181
+          },
+          "left": {
+            "first_paint_ms": 589.0367199990578,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 301,
+              "fps": 30.09725442912659,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                31.0,
+                30.0,
+                30.0,
+                0.0
+              ]
+            },
+            "painted": {
+              "count": 301,
+              "fps": 30.09725442912659,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                31.0,
+                29.0,
+                31.0,
+                0.0
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 301,
+              "p50": 15.86955544371449,
+              "p95": 22.984198889389518,
+              "p99": 27.592689779339707,
+              "max": 34.03691333187453
+            },
+            "paint_capture_age_ms": {
+              "count": 301,
+              "p50": 16.491386999405222,
+              "p95": 23.439957889422658,
+              "p99": 27.956250778515823,
+              "max": 34.38953533259337
+            },
+            "paint_gaps_ms": {
+              "count": 302,
+              "p50": 33.28822650018992,
+              "p95": 43.13330904915347,
+              "p99": 45.403977829537325,
+              "max": 71.69878100103233
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 678.6585751569752
+          },
+          "right": {
+            "first_paint_ms": 595.0214759996015,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 300,
+              "fps": 29.997263550624506,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                31.0,
+                30.0,
+                29.0,
+                0.0
+              ]
+            },
+            "painted": {
+              "count": 300,
+              "fps": 29.997263550624506,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                31.0,
+                30.0,
+                29.0,
+                0.0
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 300,
+              "p50": 17.157088943349663,
+              "p95": 24.472649515428202,
+              "p99": 27.658368403554046,
+              "max": 28.715136664686725
+            },
+            "paint_capture_age_ms": {
+              "count": 300,
+              "p50": 18.012206443927425,
+              "p95": 25.0519852227626,
+              "p99": 28.061144582425182,
+              "max": 28.989157664909726
+            },
+            "paint_gaps_ms": {
+              "count": 301,
+              "p50": 33.484876999864355,
+              "p95": 41.590587999962736,
+              "p99": 44.77256700010912,
+              "max": 64.95383400033461
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 704.5816964158682
+          }
+        }
+      },
+      {
+        "schema": "rd-h264-benchmark/1",
+        "valid": true,
+        "scope": "local WSS/WebRTC and Qt offscreen, no QUIC or driving hardware",
+        "cpu_scope": "one process including publisher, receiver, signaling and Qt",
+        "capture_age_scope": "source-clock estimate mapped through RTP; VP8 uses capture read completion, H.264 uses GStreamer V4L2/stream PTS; excludes physical display and exposure",
+        "rtp_bitrate_scope": "sender payload octets; VP8 samples most recent RTCP sender reports, H.264 samples local sender statistics",
+        "backend": "vp8",
+        "warmup_s": 4.0,
+        "platform": "Linux-6.8.0-149-generic-x86_64-with-glibc2.35",
+        "python": "3.10.12",
+        "qt_platform": "offscreen",
+        "input_config": "configs/vehicle.lan.yaml",
+        "camera_requests": {
+          "front": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.1:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": "pyav"
+          },
+          "back": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:1.1:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": "pyav"
+          },
+          "left": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.2:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": "pyav"
+          },
+          "right": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.3:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": "pyav"
+          }
+        },
+        "h264_target_kbps": null,
+        "h264_receiver_latency_ms": null,
+        "low_latency_vp8": true,
+        "duration_s": 10.008105478000289,
+        "process_cpu_percent_one_core": 163.83946484221423,
+        "runtime": {
+          "codec": "video/VP8",
+          "encoder": "libvpx",
+          "aiortc": "1.14.0",
+          "av": "16.1.0"
+        },
+        "views": {
+          "front": {
+            "first_paint_ms": 404.73809400100436,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 301,
+              "fps": 30.07562227053412,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                31.0,
+                30.0,
+                29.0,
+                31.0,
+                30.0,
+                29.0,
+                31.0,
+                30.0,
+                0.0
+              ]
+            },
+            "painted": {
+              "count": 301,
+              "fps": 30.07562227053412,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                31.0,
+                30.0,
+                29.0,
+                31.0,
+                30.0,
+                29.0,
+                31.0,
+                29.0,
+                123.3733531772439
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 301,
+              "p50": 14.126529333225335,
+              "p95": 22.04770699972869,
+              "p99": 26.757591889690957,
+              "max": 27.573308334467583
+            },
+            "paint_capture_age_ms": {
+              "count": 301,
+              "p50": 15.626050444552675,
+              "p95": 23.652782776480308,
+              "p99": 27.810648889499134,
+              "max": 29.677597667614464
+            },
+            "paint_gaps_ms": {
+              "count": 302,
+              "p50": 33.31040200100688,
+              "p95": 44.500265800616035,
+              "p99": 48.2355965289571,
+              "max": 52.42390599960345
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 690.4263413807896
+          },
+          "back": {
+            "first_paint_ms": 389.7173080003995,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 301,
+              "fps": 30.07562227053412,
+              "per_second_fps": [
+                30.0,
+                31.0,
+                29.0,
+                31.0,
+                29.0,
+                31.0,
+                30.0,
+                29.0,
+                31.0,
+                29.0,
+                123.3733531772439
+              ]
+            },
+            "painted": {
+              "count": 301,
+              "fps": 30.07562227053412,
+              "per_second_fps": [
+                30.0,
+                31.0,
+                29.0,
+                31.0,
+                29.0,
+                31.0,
+                30.0,
+                29.0,
+                31.0,
+                29.0,
+                123.3733531772439
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 301,
+              "p50": 18.369613999311696,
+              "p95": 25.44689266687783,
+              "p99": 29.876899778173538,
+              "max": 33.32459400007792
+            },
+            "paint_capture_age_ms": {
+              "count": 301,
+              "p50": 19.12752633324999,
+              "p95": 26.180566444963915,
+              "p99": 30.951740000091377,
+              "max": 33.66159400138713
+            },
+            "paint_gaps_ms": {
+              "count": 302,
+              "p50": 33.32196049996128,
+              "p95": 41.17374805082363,
+              "p99": 45.17153121088995,
+              "max": 47.885620000670315
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 657.4872362292411
+          },
+          "left": {
+            "first_paint_ms": 424.0557870016346,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 301,
+              "fps": 30.07562227053412,
+              "per_second_fps": [
+                30.0,
+                31.0,
+                29.0,
+                31.0,
+                29.0,
+                30.0,
+                31.0,
+                29.0,
+                31.0,
+                29.0,
+                123.3733531772439
+              ]
+            },
+            "painted": {
+              "count": 301,
+              "fps": 30.07562227053412,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                31.0,
+                29.0,
+                30.0,
+                31.0,
+                29.0,
+                31.0,
+                29.0,
+                123.3733531772439
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 301,
+              "p50": 19.68630422197748,
+              "p95": 26.17908822321624,
+              "p99": 31.729164666103316,
+              "max": 36.25148233368236
+            },
+            "paint_capture_age_ms": {
+              "count": 301,
+              "p50": 20.457872222323203,
+              "p95": 26.925573667540448,
+              "p99": 32.16700066695921,
+              "max": 36.896954334224574
+            },
+            "paint_gaps_ms": {
+              "count": 302,
+              "p50": 33.26729299988074,
+              "p95": 41.465186849563906,
+              "p99": 44.885092228541914,
+              "max": 49.79566200017871
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 694.2372940195563
+          },
+          "right": {
+            "first_paint_ms": 413.6411400013458,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 301,
+              "fps": 30.07562227053412,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                31.0,
+                29.0,
+                123.3733531772439
+              ]
+            },
+            "painted": {
+              "count": 301,
+              "fps": 30.07562227053412,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                31.0,
+                29.0,
+                123.3733531772439
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 301,
+              "p50": 20.565299555528327,
+              "p95": 27.487165556522086,
+              "p99": 33.90745055185107,
+              "max": 46.74849644106871
+            },
+            "paint_capture_age_ms": {
+              "count": 301,
+              "p50": 21.174658000745694,
+              "p95": 28.235646557732252,
+              "p99": 34.50213655196421,
+              "max": 47.141215442024986
+            },
+            "paint_gaps_ms": {
+              "count": 302,
+              "p50": 33.303513500868576,
+              "p95": 42.51426464979886,
+              "p99": 46.813588090935816,
+              "max": 57.4250560002838
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 703.5627560489628
+          }
+        }
+      },
+      {
+        "schema": "rd-h264-benchmark/1",
+        "valid": true,
+        "scope": "local WSS/WebRTC and Qt offscreen, no QUIC or driving hardware",
+        "cpu_scope": "one process including publisher, receiver, signaling and Qt",
+        "capture_age_scope": "source-clock estimate mapped through RTP; VP8 uses capture read completion, H.264 uses GStreamer V4L2/stream PTS; excludes physical display and exposure",
+        "rtp_bitrate_scope": "sender payload octets; VP8 samples most recent RTCP sender reports, H.264 samples local sender statistics",
+        "backend": "vp8",
+        "warmup_s": 4.0,
+        "platform": "Linux-6.8.0-149-generic-x86_64-with-glibc2.35",
+        "python": "3.10.12",
+        "qt_platform": "offscreen",
+        "input_config": "configs/vehicle.lan.yaml",
+        "camera_requests": {
+          "front": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.1:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": "pyav"
+          },
+          "back": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:1.1:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": "pyav"
+          },
+          "left": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.2:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": "pyav"
+          },
+          "right": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.3:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": "pyav"
+          }
+        },
+        "h264_target_kbps": null,
+        "h264_receiver_latency_ms": null,
+        "low_latency_vp8": true,
+        "duration_s": 10.010015338999438,
+        "process_cpu_percent_one_core": 173.02328689269726,
+        "runtime": {
+          "codec": "video/VP8",
+          "encoder": "libvpx",
+          "aiortc": "1.14.0",
+          "av": "16.1.0"
+        },
+        "views": {
+          "front": {
+            "first_paint_ms": 419.6679109991237,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 301,
+              "fps": 30.069883991814823,
+              "per_second_fps": [
+                31.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                0.0
+              ]
+            },
+            "painted": {
+              "count": 301,
+              "fps": 30.069883991814823,
+              "per_second_fps": [
+                31.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                0.0
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 301,
+              "p50": 16.315449111061753,
+              "p95": 22.564025886822492,
+              "p99": 27.969328557446715,
+              "max": 47.24508477738709
+            },
+            "paint_capture_age_ms": {
+              "count": 301,
+              "p50": 17.953510889128665,
+              "p95": 24.158298887414276,
+              "p99": 29.22679155744845,
+              "max": 48.789292777655646
+            },
+            "paint_gaps_ms": {
+              "count": 302,
+              "p50": 33.33964549983648,
+              "p95": 45.481916650260246,
+              "p99": 49.57574495905647,
+              "max": 50.62073100089037
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 681.2987783891962
+          },
+          "back": {
+            "first_paint_ms": 393.1862520003051,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 301,
+              "fps": 30.069883991814823,
+              "per_second_fps": [
+                31.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                0.0
+              ]
+            },
+            "painted": {
+              "count": 301,
+              "fps": 30.069883991814823,
+              "per_second_fps": [
+                31.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                0.0
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 301,
+              "p50": 18.891174222517293,
+              "p95": 25.108271998760756,
+              "p99": 26.760845443277503,
+              "max": 32.18207355530467
+            },
+            "paint_capture_age_ms": {
+              "count": 301,
+              "p50": 19.67620288996841,
+              "p95": 25.969303998863325,
+              "p99": 27.799896999567864,
+              "max": 32.69049355549214
+            },
+            "paint_gaps_ms": {
+              "count": 302,
+              "p50": 33.46562200022163,
+              "p95": 41.001107851025154,
+              "p99": 44.9128128987104,
+              "max": 48.619893999784836
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 649.9945516918993
+          },
+          "left": {
+            "first_paint_ms": 412.20966199944087,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 301,
+              "fps": 30.069883991814823,
+              "per_second_fps": [
+                31.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                0.0
+              ]
+            },
+            "painted": {
+              "count": 301,
+              "fps": 30.069883991814823,
+              "per_second_fps": [
+                31.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                0.0
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 301,
+              "p50": 19.312179221742554,
+              "p95": 24.85442455690645,
+              "p99": 27.90172555432946,
+              "max": 37.06769322161563
+            },
+            "paint_capture_age_ms": {
+              "count": 301,
+              "p50": 19.908408667106414,
+              "p95": 25.340678444990772,
+              "p99": 28.829729555582162,
+              "max": 42.475487221963704
+            },
+            "paint_gaps_ms": {
+              "count": 302,
+              "p50": 33.73320250011602,
+              "p95": 40.60306645014862,
+              "p99": 43.3511497791551,
+              "max": 45.40381900005741
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 682.4781830899694
+          },
+          "right": {
+            "first_paint_ms": 414.7286740007985,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 301,
+              "fps": 30.069883991814823,
+              "per_second_fps": [
+                31.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                0.0
+              ]
+            },
+            "painted": {
+              "count": 301,
+              "fps": 30.069883991814823,
+              "per_second_fps": [
+                31.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                0.0
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 301,
+              "p50": 21.058657444882556,
+              "p95": 26.843885110793053,
+              "p99": 29.706920222452027,
+              "max": 43.395474554927205
+            },
+            "paint_capture_age_ms": {
+              "count": 301,
+              "p50": 21.674483776223497,
+              "p95": 27.617918443866074,
+              "p99": 30.236329113904503,
+              "max": 43.695755553926574
+            },
+            "paint_gaps_ms": {
+              "count": 302,
+              "p50": 33.27361450010358,
+              "p95": 40.43277839946313,
+              "p99": 44.272591868866584,
+              "max": 45.77858599986939
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 689.4672030779725
+          }
+        }
+      }
+    ],
+    "h264_750_50ms": [
+      {
+        "schema": "rd-h264-benchmark/1",
+        "valid": true,
+        "scope": "local WSS/WebRTC and Qt offscreen, no QUIC or driving hardware",
+        "cpu_scope": "one process including publisher, receiver, signaling and Qt",
+        "capture_age_scope": "source-clock estimate mapped through RTP; VP8 uses capture read completion, H.264 uses GStreamer V4L2/stream PTS; excludes physical display and exposure",
+        "rtp_bitrate_scope": "sender payload octets; VP8 samples most recent RTCP sender reports, H.264 samples local sender statistics",
+        "backend": "h264",
+        "warmup_s": 4.0,
+        "platform": "Linux-6.8.0-149-generic-x86_64-with-glibc2.35",
+        "python": "3.10.12",
+        "qt_platform": "offscreen",
+        "input_config": "configs/vehicle.lan.yaml",
+        "camera_requests": {
+          "front": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.1:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": null
+          },
+          "back": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:1.1:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": null
+          },
+          "left": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.2:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": null
+          },
+          "right": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.3:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": null
+          }
+        },
+        "h264_target_kbps": 750,
+        "h264_receiver_latency_ms": 50,
+        "low_latency_vp8": null,
+        "duration_s": 10.002948097999251,
+        "process_cpu_percent_one_core": 149.00846883311615,
+        "runtime": {
+          "gstreamer": "GStreamer 1.20.3",
+          "encoder": "vaapih264enc",
+          "decoder": "openh264dec"
+        },
+        "views": {
+          "front": {
+            "first_paint_ms": 957.9508860006172,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 300,
+              "fps": 29.991158312618335,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                0.0
+              ]
+            },
+            "painted": {
+              "count": 300,
+              "fps": 29.991158312618335,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                0.0
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 300,
+              "p50": 52.580635388949304,
+              "p95": 60.590044843502255,
+              "p99": 63.041698631895976,
+              "max": 67.33604411238048
+            },
+            "paint_capture_age_ms": {
+              "count": 300,
+              "p50": 55.123468889178184,
+              "p95": 62.88536126712643,
+              "p99": 64.95771021111065,
+              "max": 71.0107600025367
+            },
+            "paint_gaps_ms": {
+              "count": 301,
+              "p50": 35.510320998582756,
+              "p95": 42.435893999936525,
+              "p99": 49.182482000105665,
+              "max": 50.72954500064952
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 761.3165548882503
+          },
+          "back": {
+            "first_paint_ms": 955.8993709997594,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 300,
+              "fps": 29.991158312618335,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                0.0
+              ]
+            },
+            "painted": {
+              "count": 300,
+              "fps": 29.991158312618335,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                0.0
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 300,
+              "p50": 52.29751116803527,
+              "p95": 59.517017679627315,
+              "p99": 62.63985028916068,
+              "max": 63.409067666725605
+            },
+            "paint_capture_age_ms": {
+              "count": 300,
+              "p50": 54.22488933254499,
+              "p95": 61.722259217640385,
+              "p99": 64.0335216776839,
+              "max": 65.6087679999473
+            },
+            "paint_gaps_ms": {
+              "count": 301,
+              "p50": 35.02638999998453,
+              "p95": 42.51847500017902,
+              "p99": 49.055340999984764,
+              "max": 50.156631999925594
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 755.7411920314241
+          },
+          "left": {
+            "first_paint_ms": 958.1421200000477,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 300,
+              "fps": 29.991158312618335,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                0.0
+              ]
+            },
+            "painted": {
+              "count": 300,
+              "fps": 29.991158312618335,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                29.0,
+                31.0,
+                30.0,
+                30.0,
+                0.0
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 300,
+              "p50": 54.080512833934336,
+              "p95": 61.27510823407647,
+              "p99": 65.38667255825203,
+              "max": 72.66364822135074
+            },
+            "paint_capture_age_ms": {
+              "count": 300,
+              "p50": 55.367535111145116,
+              "p95": 62.771955644075206,
+              "p99": 66.40758971754622,
+              "max": 73.54347622094792
+            },
+            "paint_gaps_ms": {
+              "count": 301,
+              "p50": 35.74196800036589,
+              "p95": 41.12015400096425,
+              "p99": 47.29955500079086,
+              "max": 50.9202559987898
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 759.3558475102298
+          },
+          "right": {
+            "first_paint_ms": 958.806007000021,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 300,
+              "fps": 29.991158312618335,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                0.0
+              ]
+            },
+            "painted": {
+              "count": 300,
+              "fps": 29.991158312618335,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                0.0
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 300,
+              "p50": 53.23992194462335,
+              "p95": 62.89152278304755,
+              "p99": 66.58628385239354,
+              "max": 69.81969544358435
+            },
+            "paint_capture_age_ms": {
+              "count": 300,
+              "p50": 55.33601694423851,
+              "p95": 64.61099082816872,
+              "p99": 67.61377289618393,
+              "max": 70.595892444544
+            },
+            "paint_gaps_ms": {
+              "count": 301,
+              "p50": 35.02978299911774,
+              "p95": 42.19754199948511,
+              "p99": 46.84031400029198,
+              "max": 50.858370999776525
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 753.5142874352697
+          }
+        }
+      },
+      {
+        "schema": "rd-h264-benchmark/1",
+        "valid": true,
+        "scope": "local WSS/WebRTC and Qt offscreen, no QUIC or driving hardware",
+        "cpu_scope": "one process including publisher, receiver, signaling and Qt",
+        "capture_age_scope": "source-clock estimate mapped through RTP; VP8 uses capture read completion, H.264 uses GStreamer V4L2/stream PTS; excludes physical display and exposure",
+        "rtp_bitrate_scope": "sender payload octets; VP8 samples most recent RTCP sender reports, H.264 samples local sender statistics",
+        "backend": "h264",
+        "warmup_s": 4.0,
+        "platform": "Linux-6.8.0-149-generic-x86_64-with-glibc2.35",
+        "python": "3.10.12",
+        "qt_platform": "offscreen",
+        "input_config": "configs/vehicle.lan.yaml",
+        "camera_requests": {
+          "front": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.1:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": null
+          },
+          "back": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:1.1:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": null
+          },
+          "left": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.2:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": null
+          },
+          "right": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.3:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": null
+          }
+        },
+        "h264_target_kbps": 750,
+        "h264_receiver_latency_ms": 50,
+        "low_latency_vp8": null,
+        "duration_s": 10.012266282999917,
+        "process_cpu_percent_one_core": 154.7198450195287,
+        "runtime": {
+          "gstreamer": "GStreamer 1.20.3",
+          "encoder": "vaapih264enc",
+          "decoder": "openh264dec"
+        },
+        "views": {
+          "front": {
+            "first_paint_ms": 903.4674819995416,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 301,
+              "fps": 30.063123721656865,
+              "per_second_fps": [
+                31.0,
+                29.0,
+                30.0,
+                30.0,
+                30.0,
+                31.0,
+                29.0,
+                31.0,
+                30.0,
+                29.0,
+                81.52428898034987
+              ]
+            },
+            "painted": {
+              "count": 301,
+              "fps": 30.063123721656865,
+              "per_second_fps": [
+                31.0,
+                29.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                81.52428898034987
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 301,
+              "p50": 53.65391055420332,
+              "p95": 61.56168766756309,
+              "p99": 66.22466344560962,
+              "max": 80.52381977904588
+            },
+            "paint_capture_age_ms": {
+              "count": 301,
+              "p50": 55.93532477905683,
+              "p95": 64.01292177724827,
+              "p99": 69.23542744516453,
+              "max": 79.98988677900343
+            },
+            "paint_gaps_ms": {
+              "count": 302,
+              "p50": 35.10528699916904,
+              "p95": 44.96858950024034,
+              "p99": 49.97338171859157,
+              "max": 63.328027001261944
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 758.1175015994049
+          },
+          "back": {
+            "first_paint_ms": 903.6418140003661,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 301,
+              "fps": 30.063123721656865,
+              "per_second_fps": [
+                31.0,
+                29.0,
+                30.0,
+                30.0,
+                30.0,
+                31.0,
+                30.0,
+                29.0,
+                30.0,
+                30.0,
+                81.52428898034987
+              ]
+            },
+            "painted": {
+              "count": 301,
+              "fps": 30.063123721656865,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                81.52428898034987
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 301,
+              "p50": 53.16466655494878,
+              "p95": 60.79913211033272,
+              "p99": 64.46004833196639,
+              "max": 67.89690355435596
+            },
+            "paint_capture_age_ms": {
+              "count": 301,
+              "p50": 55.683133665297646,
+              "p95": 63.265576000048895,
+              "p99": 66.7140333334828,
+              "max": 75.92513955569302
+            },
+            "paint_gaps_ms": {
+              "count": 302,
+              "p50": 34.57404549953935,
+              "p95": 44.473147798817074,
+              "p99": 48.936363961329334,
+              "max": 63.6564050000743
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 758.9700784382006
+          },
+          "left": {
+            "first_paint_ms": 903.9419020009518,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 301,
+              "fps": 30.063123721656865,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                31.0,
+                29.0,
+                30.0,
+                30.0,
+                30.0,
+                81.52428898034987
+              ]
+            },
+            "painted": {
+              "count": 301,
+              "fps": 30.063123721656865,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                81.52428898034987
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 301,
+              "p50": 55.11281111103017,
+              "p95": 63.770504555577645,
+              "p99": 66.74250744254095,
+              "max": 73.2621721126634
+            },
+            "paint_capture_age_ms": {
+              "count": 301,
+              "p50": 56.91355788803776,
+              "p95": 64.77261666623235,
+              "p99": 68.35961644355848,
+              "max": 76.42136711183412
+            },
+            "paint_gaps_ms": {
+              "count": 302,
+              "p50": 35.38846499941428,
+              "p95": 45.91945004867737,
+              "p99": 48.6154362907655,
+              "max": 54.1910240008292
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 758.7969690004774
+          },
+          "right": {
+            "first_paint_ms": 903.7529899997025,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 301,
+              "fps": 30.063123721656865,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                81.52428898034987
+              ]
+            },
+            "painted": {
+              "count": 301,
+              "fps": 30.063123721656865,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                81.52428898034987
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 301,
+              "p50": 54.69145555616706,
+              "p95": 63.26105588959763,
+              "p99": 66.92183799896156,
+              "max": 71.62870922184084
+            },
+            "paint_capture_age_ms": {
+              "count": 301,
+              "p50": 56.56242811164702,
+              "p95": 64.98334866591904,
+              "p99": 68.82955555556691,
+              "max": 76.08684622209694
+            },
+            "paint_gaps_ms": {
+              "count": 302,
+              "p50": 35.16308000052959,
+              "p95": 46.43282839942912,
+              "p99": 49.82422360066267,
+              "max": 54.03222099994309
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 751.3369675302567
+          }
+        }
+      },
+      {
+        "schema": "rd-h264-benchmark/1",
+        "valid": true,
+        "scope": "local WSS/WebRTC and Qt offscreen, no QUIC or driving hardware",
+        "cpu_scope": "one process including publisher, receiver, signaling and Qt",
+        "capture_age_scope": "source-clock estimate mapped through RTP; VP8 uses capture read completion, H.264 uses GStreamer V4L2/stream PTS; excludes physical display and exposure",
+        "rtp_bitrate_scope": "sender payload octets; VP8 samples most recent RTCP sender reports, H.264 samples local sender statistics",
+        "backend": "h264",
+        "warmup_s": 4.0,
+        "platform": "Linux-6.8.0-149-generic-x86_64-with-glibc2.35",
+        "python": "3.10.12",
+        "qt_platform": "offscreen",
+        "input_config": "configs/vehicle.lan.yaml",
+        "camera_requests": {
+          "front": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.1:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": null
+          },
+          "back": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:1.1:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": null
+          },
+          "left": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.2:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": null
+          },
+          "right": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.3:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": null
+          }
+        },
+        "h264_target_kbps": 750,
+        "h264_receiver_latency_ms": 50,
+        "low_latency_vp8": null,
+        "duration_s": 10.000904566999452,
+        "process_cpu_percent_one_core": 145.05211904399124,
+        "runtime": {
+          "gstreamer": "GStreamer 1.20.3",
+          "encoder": "vaapih264enc",
+          "decoder": "openh264dec"
+        },
+        "views": {
+          "front": {
+            "first_paint_ms": 811.4802340005554,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 301,
+              "fps": 30.09727749960005,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                31.0,
+                29.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                31.0,
+                0.0
+              ]
+            },
+            "painted": {
+              "count": 301,
+              "fps": 30.09727749960005,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                31.0,
+                0.0
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 301,
+              "p50": 52.60099455335876,
+              "p95": 60.99905388873594,
+              "p99": 65.1546019998932,
+              "max": 75.10925022143056
+            },
+            "paint_capture_age_ms": {
+              "count": 301,
+              "p50": 54.975074554022285,
+              "p95": 63.40041677685804,
+              "p99": 67.53066100100114,
+              "max": 76.05152822179662
+            },
+            "paint_gaps_ms": {
+              "count": 302,
+              "p50": 35.06013049991452,
+              "p95": 45.70089650014779,
+              "p99": 48.82325527069043,
+              "max": 58.34281699935673
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 758.4960778491326
+          },
+          "back": {
+            "first_paint_ms": 811.6168540000217,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 301,
+              "fps": 30.09727749960005,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                31.0,
+                29.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                31.0,
+                0.0
+              ]
+            },
+            "painted": {
+              "count": 301,
+              "fps": 30.09727749960005,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                31.0,
+                0.0
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 301,
+              "p50": 52.07823422279034,
+              "p95": 60.12423744505213,
+              "p99": 63.15624811213638,
+              "max": 72.00023699988378
+            },
+            "paint_capture_age_ms": {
+              "count": 301,
+              "p50": 53.99273566581542,
+              "p95": 62.49697477869631,
+              "p99": 65.84039555673371,
+              "max": 72.48295599856647
+            },
+            "paint_gaps_ms": {
+              "count": 302,
+              "p50": 34.44576950005285,
+              "p95": 45.07052530043438,
+              "p99": 49.78878080028153,
+              "max": 55.34702699878835
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 761.0549237377863
+          },
+          "left": {
+            "first_paint_ms": 811.8459399993299,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 301,
+              "fps": 30.09727749960005,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                31.0,
+                0.0
+              ]
+            },
+            "painted": {
+              "count": 301,
+              "fps": 30.09727749960005,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                1105.501306819434
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 301,
+              "p50": 53.992954999557696,
+              "p95": 62.283355111503624,
+              "p99": 64.11037055477209,
+              "max": 71.06998977724288
+            },
+            "paint_capture_age_ms": {
+              "count": 301,
+              "p50": 55.49521266766533,
+              "p95": 63.75251111057878,
+              "p99": 65.533481667444,
+              "max": 72.05355077712738
+            },
+            "paint_gaps_ms": {
+              "count": 302,
+              "p50": 35.02620049948746,
+              "p95": 45.400423549926906,
+              "p99": 48.91999260949888,
+              "max": 55.442264001612784
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 756.141806623436
+          },
+          "right": {
+            "first_paint_ms": 812.0403449993319,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 301,
+              "fps": 30.09727749960005,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                31.0,
+                0.0
+              ]
+            },
+            "painted": {
+              "count": 301,
+              "fps": 30.09727749960005,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                31.0,
+                0.0
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 301,
+              "p50": 53.66228822276753,
+              "p95": 61.52032644422434,
+              "p99": 64.44709588868136,
+              "max": 73.00541199947475
+            },
+            "paint_capture_age_ms": {
+              "count": 301,
+              "p50": 55.266757000936195,
+              "p95": 62.81642577778257,
+              "p99": 65.836808666063,
+              "max": 73.40173999909894
+            },
+            "paint_gaps_ms": {
+              "count": 302,
+              "p50": 35.306832500282326,
+              "p95": 43.248835300528285,
+              "p99": 49.40268050941086,
+              "max": 57.30761800077744
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 753.3689940905905
+          }
+        }
+      }
+    ],
+    "h264_680_10ms": [
+      {
+        "schema": "rd-h264-benchmark/1",
+        "valid": true,
+        "scope": "local WSS/WebRTC and Qt offscreen, no QUIC or driving hardware",
+        "cpu_scope": "one process including publisher, receiver, signaling and Qt",
+        "capture_age_scope": "source-clock estimate mapped through RTP; VP8 uses capture read completion, H.264 uses GStreamer V4L2/stream PTS; excludes physical display and exposure",
+        "rtp_bitrate_scope": "sender payload octets; VP8 samples most recent RTCP sender reports, H.264 samples local sender statistics",
+        "backend": "h264",
+        "warmup_s": 4.0,
+        "platform": "Linux-6.8.0-149-generic-x86_64-with-glibc2.35",
+        "python": "3.10.12",
+        "qt_platform": "offscreen",
+        "input_config": "configs/vehicle.lan.yaml",
+        "camera_requests": {
+          "front": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.1:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": null
+          },
+          "back": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:1.1:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": null
+          },
+          "left": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.2:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": null
+          },
+          "right": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.3:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": null
+          }
+        },
+        "h264_target_kbps": 680,
+        "h264_receiver_latency_ms": 10,
+        "low_latency_vp8": null,
+        "duration_s": 10.00819088299977,
+        "process_cpu_percent_one_core": 156.36224383551618,
+        "runtime": {
+          "gstreamer": "GStreamer 1.20.3",
+          "encoder": "vaapih264enc",
+          "decoder": "openh264dec"
+        },
+        "views": {
+          "front": {
+            "first_paint_ms": 1199.7151659998053,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 301,
+              "fps": 30.075365619903206,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                31.0,
+                29.0,
+                30.0,
+                31.0,
+                30.0,
+                0.0
+              ]
+            },
+            "painted": {
+              "count": 301,
+              "fps": 30.075365619903206,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                31.0,
+                29.0,
+                30.0,
+                30.0,
+                31.0,
+                0.0
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 301,
+              "p50": 54.21904399918276,
+              "p95": 62.87890355633863,
+              "p99": 73.38212511058373,
+              "max": 79.54795966725214
+            },
+            "paint_capture_age_ms": {
+              "count": 301,
+              "p50": 56.60456577788864,
+              "p95": 65.25095700089878,
+              "p99": 75.84913511163904,
+              "max": 81.48990466725081
+            },
+            "paint_gaps_ms": {
+              "count": 302,
+              "p50": 34.97460100061289,
+              "p95": 44.33323829971413,
+              "p99": 51.15992906088652,
+              "max": 55.25128100089205
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 686.5293127799042
+          },
+          "back": {
+            "first_paint_ms": 1199.8470540002018,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 301,
+              "fps": 30.075365619903206,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                31.0,
+                29.0,
+                30.0,
+                31.0,
+                30.0,
+                0.0
+              ]
+            },
+            "painted": {
+              "count": 301,
+              "fps": 30.075365619903206,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                31.0,
+                29.0,
+                30.0,
+                31.0,
+                30.0,
+                0.0
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 301,
+              "p50": 53.84823155509366,
+              "p95": 62.0359555559844,
+              "p99": 66.7555107793305,
+              "max": 69.01165599992964
+            },
+            "paint_capture_age_ms": {
+              "count": 301,
+              "p50": 55.71487744418846,
+              "p95": 64.07767377822893,
+              "p99": 68.27356377834803,
+              "max": 69.60311100010586
+            },
+            "paint_gaps_ms": {
+              "count": 302,
+              "p50": 34.36642749966268,
+              "p95": 43.224297750020924,
+              "p99": 49.69395836982586,
+              "max": 50.94363700118265
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 681.8162658454961
+          },
+          "left": {
+            "first_paint_ms": 1200.1354960011668,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 301,
+              "fps": 30.075365619903206,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                31.0,
+                29.0,
+                30.0,
+                30.0,
+                31.0,
+                0.0
+              ]
+            },
+            "painted": {
+              "count": 301,
+              "fps": 30.075365619903206,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                31.0,
+                29.0,
+                30.0,
+                30.0,
+                31.0,
+                0.0
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 301,
+              "p50": 54.802833667054074,
+              "p95": 64.58486600240576,
+              "p99": 68.96124755621713,
+              "max": 71.48241766844876
+            },
+            "paint_capture_age_ms": {
+              "count": 301,
+              "p50": 56.622911333761294,
+              "p95": 65.54770555703726,
+              "p99": 69.6097248892329,
+              "max": 75.72762088784657
+            },
+            "paint_gaps_ms": {
+              "count": 302,
+              "p50": 34.621390500433336,
+              "p95": 43.119276900142715,
+              "p99": 49.24292776124276,
+              "max": 52.61985800098046
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 686.0982103759133
+          },
+          "right": {
+            "first_paint_ms": 1199.96679399992,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 301,
+              "fps": 30.075365619903206,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                31.0,
+                29.0,
+                30.0,
+                30.0,
+                31.0,
+                0.0
+              ]
+            },
+            "painted": {
+              "count": 301,
+              "fps": 30.075365619903206,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                31.0,
+                29.0,
+                30.0,
+                30.0,
+                31.0,
+                0.0
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 301,
+              "p50": 54.642931443595444,
+              "p95": 62.98089088886627,
+              "p99": 69.21168711232895,
+              "max": 73.77932100098405
+            },
+            "paint_capture_age_ms": {
+              "count": 301,
+              "p50": 56.63705222286808,
+              "p95": 64.82984711146855,
+              "p99": 71.05427933311148,
+              "max": 75.36785266711377
+            },
+            "paint_gaps_ms": {
+              "count": 302,
+              "p50": 35.00193550098629,
+              "p95": 41.94137320000664,
+              "p99": 51.22299713993925,
+              "max": 54.385040000852314
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 690.2982998685954
+          }
+        }
+      },
+      {
+        "schema": "rd-h264-benchmark/1",
+        "valid": true,
+        "scope": "local WSS/WebRTC and Qt offscreen, no QUIC or driving hardware",
+        "cpu_scope": "one process including publisher, receiver, signaling and Qt",
+        "capture_age_scope": "source-clock estimate mapped through RTP; VP8 uses capture read completion, H.264 uses GStreamer V4L2/stream PTS; excludes physical display and exposure",
+        "rtp_bitrate_scope": "sender payload octets; VP8 samples most recent RTCP sender reports, H.264 samples local sender statistics",
+        "backend": "h264",
+        "warmup_s": 4.0,
+        "platform": "Linux-6.8.0-149-generic-x86_64-with-glibc2.35",
+        "python": "3.10.12",
+        "qt_platform": "offscreen",
+        "input_config": "configs/vehicle.lan.yaml",
+        "camera_requests": {
+          "front": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.1:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": null
+          },
+          "back": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:1.1:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": null
+          },
+          "left": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.2:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": null
+          },
+          "right": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.3:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": null
+          }
+        },
+        "h264_target_kbps": 680,
+        "h264_receiver_latency_ms": 10,
+        "low_latency_vp8": null,
+        "duration_s": 10.01178579399857,
+        "process_cpu_percent_one_core": 143.23383459318595,
+        "runtime": {
+          "gstreamer": "GStreamer 1.20.3",
+          "encoder": "vaapih264enc",
+          "decoder": "openh264dec"
+        },
+        "views": {
+          "front": {
+            "first_paint_ms": 824.9466679990292,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 301,
+              "fps": 30.064566521232447,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                84.8479109783657
+              ]
+            },
+            "painted": {
+              "count": 301,
+              "fps": 30.064566521232447,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                84.8479109783657
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 301,
+              "p50": 52.545737109539914,
+              "p95": 59.84983655616816,
+              "p99": 63.64932655560551,
+              "max": 71.90535600057046
+            },
+            "paint_capture_age_ms": {
+              "count": 301,
+              "p50": 54.7969252220355,
+              "p95": 62.42890300018189,
+              "p99": 65.38827855547424,
+              "max": 71.58648700169579
+            },
+            "paint_gaps_ms": {
+              "count": 302,
+              "p50": 35.17378800097504,
+              "p95": 43.684496949390436,
+              "p99": 50.02359151994826,
+              "max": 52.78597799951967
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 687.8136369222002
+          },
+          "back": {
+            "first_paint_ms": 823.845781998898,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 301,
+              "fps": 30.064566521232447,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                84.8479109783657
+              ]
+            },
+            "painted": {
+              "count": 301,
+              "fps": 30.064566521232447,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                84.8479109783657
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 301,
+              "p50": 51.98856155584508,
+              "p95": 58.82232366639073,
+              "p99": 61.822706444218056,
+              "max": 72.08995422297448
+            },
+            "paint_capture_age_ms": {
+              "count": 301,
+              "p50": 53.81557244436408,
+              "p95": 61.28221733342798,
+              "p99": 63.759718444998725,
+              "max": 73.56118822281132
+            },
+            "paint_gaps_ms": {
+              "count": 302,
+              "p50": 34.804340999471606,
+              "p95": 41.28207335033948,
+              "p99": 48.033527150328155,
+              "max": 52.629915000579786
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 685.6410933637635
+          },
+          "left": {
+            "first_paint_ms": 826.7860509986349,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 301,
+              "fps": 30.064566521232447,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                84.8479109783657
+              ]
+            },
+            "painted": {
+              "count": 300,
+              "fps": 29.96468424043101,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                0.0
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 301,
+              "p50": 52.82802455622004,
+              "p95": 60.553909444934106,
+              "p99": 67.36833544346155,
+              "max": 71.28281366749434
+            },
+            "paint_capture_age_ms": {
+              "count": 300,
+              "p50": 54.11572933280695,
+              "p95": 62.554127833936946,
+              "p99": 67.8816719658789,
+              "max": 73.13551666629792
+            },
+            "paint_gaps_ms": {
+              "count": 301,
+              "p50": 34.71276900017983,
+              "p95": 44.042941999578034,
+              "p99": 49.48790300113615,
+              "max": 52.715005998834386
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 689.4404370149698
+          },
+          "right": {
+            "first_paint_ms": 826.9746989990381,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 300,
+              "fps": 29.96468424043101,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                0.0
+              ]
+            },
+            "painted": {
+              "count": 300,
+              "fps": 29.96468424043101,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                0.0
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 300,
+              "p50": 52.16843055586651,
+              "p95": 60.16198539427933,
+              "p99": 62.60202692375967,
+              "max": 70.13009333422815
+            },
+            "paint_capture_age_ms": {
+              "count": 300,
+              "p50": 53.424531277414644,
+              "p95": 61.62333338816097,
+              "p99": 64.69607203340273,
+              "max": 71.48419933400874
+            },
+            "paint_gaps_ms": {
+              "count": 301,
+              "p50": 34.887595000327565,
+              "p95": 43.55913399922429,
+              "p99": 48.80962099923636,
+              "max": 52.28168999929039
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 686.9180835540143
+          }
+        }
+      },
+      {
+        "schema": "rd-h264-benchmark/1",
+        "valid": true,
+        "scope": "local WSS/WebRTC and Qt offscreen, no QUIC or driving hardware",
+        "cpu_scope": "one process including publisher, receiver, signaling and Qt",
+        "capture_age_scope": "source-clock estimate mapped through RTP; VP8 uses capture read completion, H.264 uses GStreamer V4L2/stream PTS; excludes physical display and exposure",
+        "rtp_bitrate_scope": "sender payload octets; VP8 samples most recent RTCP sender reports, H.264 samples local sender statistics",
+        "backend": "h264",
+        "warmup_s": 4.0,
+        "platform": "Linux-6.8.0-149-generic-x86_64-with-glibc2.35",
+        "python": "3.10.12",
+        "qt_platform": "offscreen",
+        "input_config": "configs/vehicle.lan.yaml",
+        "camera_requests": {
+          "front": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.1:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": null
+          },
+          "back": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:1.1:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": null
+          },
+          "left": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.2:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": null
+          },
+          "right": {
+            "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.3:1.0-video-index0",
+            "width": 640,
+            "height": 480,
+            "fps": 30.0,
+            "vp8_capture_backend": null
+          }
+        },
+        "h264_target_kbps": 680,
+        "h264_receiver_latency_ms": 10,
+        "low_latency_vp8": null,
+        "duration_s": 10.002990517001308,
+        "process_cpu_percent_one_core": 134.63540804232713,
+        "runtime": {
+          "gstreamer": "GStreamer 1.20.3",
+          "encoder": "vaapih264enc",
+          "decoder": "openh264dec"
+        },
+        "views": {
+          "front": {
+            "first_paint_ms": 875.2687619999051,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 301,
+              "fps": 30.091001234922057,
+              "per_second_fps": [
+                30.0,
+                31.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                29.0,
+                31.0,
+                30.0,
+                30.0,
+                0.0
+              ]
+            },
+            "painted": {
+              "count": 301,
+              "fps": 30.091001234922057,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                31.0,
+                30.0,
+                30.0,
+                30.0,
+                29.0,
+                31.0,
+                30.0,
+                30.0,
+                0.0
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 301,
+              "p50": 51.83982544440369,
+              "p95": 59.003166777984006,
+              "p99": 62.793795001198305,
+              "max": 64.31923311174614
+            },
+            "paint_capture_age_ms": {
+              "count": 301,
+              "p50": 53.96409366585431,
+              "p95": 61.34355333415442,
+              "p99": 65.86082111061842,
+              "max": 67.01813544350443
+            },
+            "paint_gaps_ms": {
+              "count": 302,
+              "p50": 35.04819099998713,
+              "p95": 40.27675710085532,
+              "p99": 49.47717420869597,
+              "max": 49.8985949998314
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 687.2605213779372
+          },
+          "back": {
+            "first_paint_ms": 872.1583189999365,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 301,
+              "fps": 30.091001234922057,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                31.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                0.0
+              ]
+            },
+            "painted": {
+              "count": 301,
+              "fps": 30.091001234922057,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                31.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                0.0
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 301,
+              "p50": 50.99941766638949,
+              "p95": 58.25845388790185,
+              "p99": 60.703107445078786,
+              "max": 61.86944644468895
+            },
+            "paint_capture_age_ms": {
+              "count": 301,
+              "p50": 52.63578666563262,
+              "p95": 60.216216112166876,
+              "p99": 61.76851199961675,
+              "max": 64.85870744472777
+            },
+            "paint_gaps_ms": {
+              "count": 302,
+              "p50": 35.0205904996983,
+              "p95": 40.5691455998749,
+              "p99": 46.5525803210585,
+              "max": 50.13669700019818
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 689.9241227591783
+          },
+          "left": {
+            "first_paint_ms": 872.7591339993523,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 301,
+              "fps": 30.091001234922057,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                31.0,
+                29.0,
+                30.0,
+                31.0,
+                29.0,
+                30.0,
+                31.0,
+                30.0,
+                0.0
+              ]
+            },
+            "painted": {
+              "count": 301,
+              "fps": 30.091001234922057,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                31.0,
+                29.0,
+                30.0,
+                31.0,
+                29.0,
+                30.0,
+                31.0,
+                30.0,
+                0.0
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 301,
+              "p50": 51.51328411011491,
+              "p95": 59.31430077907862,
+              "p99": 62.81235644382832,
+              "max": 68.34754388910369
+            },
+            "paint_capture_age_ms": {
+              "count": 301,
+              "p50": 53.18180488757207,
+              "p95": 60.743941001419444,
+              "p99": 64.16841144346108,
+              "max": 69.2103338878951
+            },
+            "paint_gaps_ms": {
+              "count": 302,
+              "p50": 35.084568000456784,
+              "p95": 43.283169999995124,
+              "p99": 47.27862241954426,
+              "max": 49.88332600078138
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 682.9909678836873
+          },
+          "right": {
+            "first_paint_ms": 877.760319999652,
+            "dimensions": [
+              [
+                640,
+                480
+              ]
+            ],
+            "delivered": {
+              "count": 301,
+              "fps": 30.091001234922057,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                31.0,
+                29.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                31.0,
+                30.0,
+                0.0
+              ]
+            },
+            "painted": {
+              "count": 301,
+              "fps": 30.091001234922057,
+              "per_second_fps": [
+                30.0,
+                30.0,
+                31.0,
+                29.0,
+                30.0,
+                30.0,
+                30.0,
+                30.0,
+                31.0,
+                30.0,
+                0.0
+              ]
+            },
+            "delivery_capture_age_ms": {
+              "count": 301,
+              "p50": 51.557460999902105,
+              "p95": 60.20226900000125,
+              "p99": 62.557512221246725,
+              "max": 66.14991922288027
+            },
+            "paint_capture_age_ms": {
+              "count": 301,
+              "p50": 52.96664011257235,
+              "p95": 61.505916664827964,
+              "p99": 64.35310622146062,
+              "max": 68.00585922246682
+            },
+            "paint_gaps_ms": {
+              "count": 302,
+              "p50": 34.940183999424335,
+              "p95": 44.85164330126281,
+              "p99": 48.058220789898776,
+              "max": 49.73169500044605
+            },
+            "paint_gaps_over_500ms": 0,
+            "rtp_payload_kbps": 690.7244330188852
+          }
+        }
+      }
+    ]
+  },
+  "soak": {
+    "schema": "rd-h264-benchmark/1",
+    "valid": true,
+    "scope": "local WSS/WebRTC and Qt offscreen, no QUIC or driving hardware",
+    "cpu_scope": "one process including publisher, receiver, signaling and Qt",
+    "capture_age_scope": "source-clock estimate mapped through RTP; VP8 uses capture read completion, H.264 uses GStreamer V4L2/stream PTS; excludes physical display and exposure",
+    "rtp_bitrate_scope": "sender payload octets; VP8 samples most recent RTCP sender reports, H.264 samples local sender statistics",
+    "backend": "h264",
+    "warmup_s": 4.0,
+    "platform": "Linux-6.8.0-149-generic-x86_64-with-glibc2.35",
+    "python": "3.10.12",
+    "qt_platform": "offscreen",
+    "input_config": "configs/vehicle.lan.yaml",
+    "camera_requests": {
+      "front": {
+        "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.1:1.0-video-index0",
+        "width": 640,
+        "height": 480,
+        "fps": 30.0,
+        "vp8_capture_backend": null
+      },
+      "back": {
+        "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:1.1:1.0-video-index0",
+        "width": 640,
+        "height": 480,
+        "fps": 30.0,
+        "vp8_capture_backend": null
+      },
+      "left": {
+        "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.2:1.0-video-index0",
+        "width": 640,
+        "height": 480,
+        "fps": 30.0,
+        "vp8_capture_backend": null
+      },
+      "right": {
+        "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.3:1.0-video-index0",
+        "width": 640,
+        "height": 480,
+        "fps": 30.0,
+        "vp8_capture_backend": null
+      }
+    },
+    "h264_target_kbps": 750,
+    "h264_receiver_latency_ms": 50,
+    "low_latency_vp8": null,
+    "duration_s": 60.0098817220005,
+    "process_cpu_percent_one_core": 150.71510074788551,
+    "runtime": {
+      "gstreamer": "GStreamer 1.20.3",
+      "encoder": "vaapih264enc",
+      "decoder": "openh264dec"
+    },
+    "views": {
+      "front": {
+        "first_paint_ms": 1307.3877389997506,
+        "dimensions": [
+          [
+            640,
+            480
+          ]
+        ],
+        "delivered": {
+          "count": 1802,
+          "fps": 30.028387796994448,
+          "per_second_fps": [
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            31.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            31.0,
+            29.0,
+            30.0,
+            30.0,
+            31.0,
+            30.0,
+            29.0,
+            30.0,
+            31.0,
+            30.0,
+            29.0,
+            30.0,
+            101.19693712789844
+          ]
+        },
+        "painted": {
+          "count": 1802,
+          "fps": 30.028387796994448,
+          "per_second_fps": [
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            31.0,
+            29.0,
+            30.0,
+            31.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            31.0,
+            29.0,
+            30.0,
+            30.0,
+            101.19693712789844
+          ]
+        },
+        "delivery_capture_age_ms": {
+          "count": 1802,
+          "p50": 52.374137333572435,
+          "p95": 59.869136956331204,
+          "p99": 62.37976754986448,
+          "max": 68.29945366735046
+        },
+        "paint_capture_age_ms": {
+          "count": 1802,
+          "p50": 54.73067194361647,
+          "p95": 62.47950759479863,
+          "p99": 65.30112102798739,
+          "max": 72.1287216674682
+        },
+        "paint_gaps_ms": {
+          "count": 1803,
+          "p50": 35.09862300052191,
+          "p95": 42.17913530046642,
+          "p99": 47.595221039882745,
+          "max": 52.2322120013996
+        },
+        "paint_gaps_over_500ms": 0,
+        "rtp_payload_kbps": 752.256033926107
+      },
+      "back": {
+        "first_paint_ms": 1313.2984469993971,
+        "dimensions": [
+          [
+            640,
+            480
+          ]
+        ],
+        "delivered": {
+          "count": 1802,
+          "fps": 30.028387796994448,
+          "per_second_fps": [
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            31.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            29.0,
+            31.0,
+            29.0,
+            30.0,
+            31.0,
+            30.0,
+            30.0,
+            29.0,
+            31.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            31.0,
+            30.0,
+            29.0,
+            30.0,
+            31.0,
+            29.0,
+            30.0,
+            30.0,
+            101.19693712789844
+          ]
+        },
+        "painted": {
+          "count": 1802,
+          "fps": 30.028387796994448,
+          "per_second_fps": [
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            31.0,
+            29.0,
+            30.0,
+            31.0,
+            30.0,
+            29.0,
+            31.0,
+            29.0,
+            30.0,
+            31.0,
+            30.0,
+            30.0,
+            29.0,
+            31.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            101.19693712789844
+          ]
+        },
+        "delivery_capture_age_ms": {
+          "count": 1802,
+          "p50": 53.280258165614214,
+          "p95": 61.540006760969824,
+          "p99": 65.10087197115354,
+          "max": 68.63757999963127
+        },
+        "paint_capture_age_ms": {
+          "count": 1802,
+          "p50": 55.16538311167096,
+          "p95": 63.24848817394013,
+          "p99": 66.5099286138502,
+          "max": 71.4643875562615
+        },
+        "paint_gaps_ms": {
+          "count": 1803,
+          "p50": 35.06884499984153,
+          "p95": 44.475222901019116,
+          "p99": 48.48408147965529,
+          "max": 52.03405900101643
+        },
+        "paint_gaps_over_500ms": 0,
+        "rtp_payload_kbps": 751.6263481641139
+      },
+      "left": {
+        "first_paint_ms": 1319.3314769996505,
+        "dimensions": [
+          [
+            640,
+            480
+          ]
+        ],
+        "delivered": {
+          "count": 1802,
+          "fps": 30.028387796994448,
+          "per_second_fps": [
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            31.0,
+            29.0,
+            30.0,
+            30.0,
+            31.0,
+            29.0,
+            31.0,
+            29.0,
+            31.0,
+            30.0,
+            30.0,
+            29.0,
+            30.0,
+            31.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            31.0,
+            29.0,
+            30.0,
+            30.0,
+            101.19693712789844
+          ]
+        },
+        "painted": {
+          "count": 1802,
+          "fps": 30.028387796994448,
+          "per_second_fps": [
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            31.0,
+            29.0,
+            30.0,
+            30.0,
+            31.0,
+            29.0,
+            31.0,
+            29.0,
+            31.0,
+            30.0,
+            30.0,
+            29.0,
+            30.0,
+            31.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            101.19693712789844
+          ]
+        },
+        "delivery_capture_age_ms": {
+          "count": 1802,
+          "p50": 54.12201355557045,
+          "p95": 62.23900660670551,
+          "p99": 65.44659986539045,
+          "max": 71.56969644347555
+        },
+        "paint_capture_age_ms": {
+          "count": 1802,
+          "p50": 55.77547894426971,
+          "p95": 63.75213422725209,
+          "p99": 67.00352093541369,
+          "max": 73.57718744242447
+        },
+        "paint_gaps_ms": {
+          "count": 1803,
+          "p50": 35.182499001166434,
+          "p95": 43.516192199422214,
+          "p99": 48.87066493869497,
+          "max": 51.86386700006551
+        },
+        "paint_gaps_over_500ms": 0,
+        "rtp_payload_kbps": 751.4725105154599
+      },
+      "right": {
+        "first_paint_ms": 1313.7105589994462,
+        "dimensions": [
+          [
+            640,
+            480
+          ]
+        ],
+        "delivered": {
+          "count": 1802,
+          "fps": 30.028387796994448,
+          "per_second_fps": [
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            31.0,
+            30.0,
+            29.0,
+            30.0,
+            31.0,
+            29.0,
+            31.0,
+            29.0,
+            31.0,
+            30.0,
+            30.0,
+            29.0,
+            30.0,
+            31.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            31.0,
+            29.0,
+            30.0,
+            30.0,
+            101.19693712789844
+          ]
+        },
+        "painted": {
+          "count": 1802,
+          "fps": 30.028387796994448,
+          "per_second_fps": [
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            31.0,
+            29.0,
+            30.0,
+            30.0,
+            31.0,
+            29.0,
+            31.0,
+            29.0,
+            30.0,
+            31.0,
+            30.0,
+            29.0,
+            30.0,
+            31.0,
+            30.0,
+            30.0,
+            30.0,
+            29.0,
+            31.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            101.19693712789844
+          ]
+        },
+        "delivery_capture_age_ms": {
+          "count": 1802,
+          "p50": 53.706222554865235,
+          "p95": 61.49755778942563,
+          "p99": 64.79932372069015,
+          "max": 70.46213144349167
+        },
+        "paint_capture_age_ms": {
+          "count": 1802,
+          "p50": 55.17461361068854,
+          "p95": 62.95336909024626,
+          "p99": 66.06242344869315,
+          "max": 72.71510066493647
+        },
+        "paint_gaps_ms": {
+          "count": 1803,
+          "p50": 35.109890000967425,
+          "p95": 44.158920001063954,
+          "p99": 48.97317710077914,
+          "max": 53.03865400128416
+        },
+        "paint_gaps_over_500ms": 0,
+        "rtp_payload_kbps": 749.8519109609629
+      }
+    }
+  },
+  "impaired_network": {
+    "setup": "private Linux network namespace, one local ICE interface and netem on loopback",
+    "configuration": {
+      "delay_ms": 8,
+      "jitter_ms": 3,
+      "loss_percent": 1,
+      "reorder_percent": 3,
+      "rate_mbps": 5
+    },
+    "qdisc_packets_sent": 10943,
+    "qdisc_packets_dropped": 121,
+    "qdisc_requeues": 315,
+    "run": {
+      "schema": "rd-h264-benchmark/1",
+      "valid": true,
+      "scope": "local WSS/WebRTC and Qt offscreen, no QUIC or driving hardware",
+      "cpu_scope": "one process including publisher, receiver, signaling and Qt",
+      "capture_age_scope": "source-clock estimate mapped through RTP; VP8 uses capture read completion, H.264 uses GStreamer V4L2/stream PTS; excludes physical display and exposure",
+      "rtp_bitrate_scope": "sender payload octets; VP8 samples most recent RTCP sender reports, H.264 samples local sender statistics",
+      "backend": "h264",
+      "warmup_s": 4.0,
+      "platform": "Linux-6.8.0-149-generic-x86_64-with-glibc2.35",
+      "python": "3.10.12",
+      "qt_platform": "offscreen",
+      "input_config": "configs/vehicle.lan.yaml",
+      "camera_requests": {
+        "front": {
+          "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.1:1.0-video-index0",
+          "width": 640,
+          "height": 480,
+          "fps": 30.0,
+          "vp8_capture_backend": null
+        },
+        "back": {
+          "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:1.1:1.0-video-index0",
+          "width": 640,
+          "height": 480,
+          "fps": 30.0,
+          "vp8_capture_backend": null
+        },
+        "left": {
+          "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.2:1.0-video-index0",
+          "width": 640,
+          "height": 480,
+          "fps": 30.0,
+          "vp8_capture_backend": null
+        },
+        "right": {
+          "source": "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.3:1.0-video-index0",
+          "width": 640,
+          "height": 480,
+          "fps": 30.0,
+          "vp8_capture_backend": null
+        }
+      },
+      "h264_target_kbps": 750,
+      "h264_receiver_latency_ms": 50,
+      "low_latency_vp8": null,
+      "duration_s": 20.006541963999553,
+      "process_cpu_percent_one_core": 151.4563812803081,
+      "runtime": {
+        "gstreamer": "GStreamer 1.20.3",
+        "encoder": "vaapih264enc",
+        "decoder": "openh264dec"
+      },
+      "views": {
+        "front": {
+          "first_paint_ms": 1576.485653000418,
+          "dimensions": [
+            [
+              640,
+              480
+            ]
+          ],
+          "delivered": {
+            "count": 527,
+            "fps": 26.341383780780387,
+            "per_second_fps": [
+              25.0,
+              30.0,
+              27.0,
+              25.0,
+              20.0,
+              20.0,
+              30.0,
+              27.0,
+              31.0,
+              29.0,
+              23.0,
+              30.0,
+              30.0,
+              26.0,
+              27.0,
+              31.0,
+              24.0,
+              20.0,
+              26.0,
+              26.0,
+              0.0
+            ]
+          },
+          "painted": {
+            "count": 527,
+            "fps": 26.341383780780387,
+            "per_second_fps": [
+              25.0,
+              30.0,
+              27.0,
+              25.0,
+              20.0,
+              20.0,
+              30.0,
+              27.0,
+              31.0,
+              29.0,
+              23.0,
+              30.0,
+              29.0,
+              27.0,
+              27.0,
+              31.0,
+              23.0,
+              21.0,
+              26.0,
+              26.0,
+              0.0
+            ]
+          },
+          "delivery_capture_age_ms": {
+            "count": 527,
+            "p50": 91.27379855635809,
+            "p95": 124.7404035890213,
+            "p99": 139.38987875419116,
+            "max": 157.34795466596552
+          },
+          "paint_capture_age_ms": {
+            "count": 527,
+            "p50": 93.51446055552515,
+            "p95": 127.490811255484,
+            "p99": 140.14629191511634,
+            "max": 156.22026766686758
+          },
+          "paint_gaps_ms": {
+            "count": 528,
+            "p50": 33.352695500070695,
+            "p95": 60.21177175007323,
+            "p99": 192.76989865056774,
+            "max": 255.87209300101676
+          },
+          "paint_gaps_over_500ms": 0,
+          "rtp_payload_kbps": 751.7898951579745
+        },
+        "back": {
+          "first_paint_ms": 1686.9589960006124,
+          "dimensions": [
+            [
+              640,
+              480
+            ]
+          ],
+          "delivered": {
+            "count": 476,
+            "fps": 23.7922176084468,
+            "per_second_fps": [
+              25.0,
+              25.0,
+              27.0,
+              27.0,
+              30.0,
+              18.0,
+              30.0,
+              24.0,
+              29.0,
+              30.0,
+              29.0,
+              26.0,
+              31.0,
+              4.0,
+              25.0,
+              30.0,
+              14.0,
+              12.0,
+              16.0,
+              24.0,
+              0.0
+            ]
+          },
+          "painted": {
+            "count": 476,
+            "fps": 23.7922176084468,
+            "per_second_fps": [
+              25.0,
+              25.0,
+              27.0,
+              27.0,
+              30.0,
+              18.0,
+              30.0,
+              24.0,
+              29.0,
+              30.0,
+              29.0,
+              26.0,
+              30.0,
+              5.0,
+              25.0,
+              30.0,
+              14.0,
+              12.0,
+              16.0,
+              24.0,
+              0.0
+            ]
+          },
+          "delivery_capture_age_ms": {
+            "count": 467,
+            "p50": 94.10588600076153,
+            "p95": 127.20069336737652,
+            "p99": 144.7913054843593,
+            "max": 162.22335311067582
+          },
+          "paint_capture_age_ms": {
+            "count": 467,
+            "p50": 95.27465177779959,
+            "p95": 128.81873758815345,
+            "p99": 145.87896576493222,
+            "max": 163.30424211082573
+          },
+          "paint_gaps_ms": {
+            "count": 477,
+            "p50": 33.41786099917954,
+            "p95": 61.651019000419176,
+            "p99": 237.24114523909535,
+            "max": 844.1423299991584
+          },
+          "paint_gaps_over_500ms": 3,
+          "rtp_payload_kbps": 757.4647197024641
+        },
+        "left": {
+          "first_paint_ms": 2552.8984560005483,
+          "dimensions": [
+            [
+              640,
+              480
+            ]
+          ],
+          "delivered": {
+            "count": 538,
+            "fps": 26.891203935597435,
+            "per_second_fps": [
+              26.0,
+              25.0,
+              29.0,
+              29.0,
+              27.0,
+              26.0,
+              28.0,
+              28.0,
+              28.0,
+              28.0,
+              29.0,
+              27.0,
+              26.0,
+              27.0,
+              29.0,
+              28.0,
+              22.0,
+              26.0,
+              21.0,
+              29.0,
+              0.0
+            ]
+          },
+          "painted": {
+            "count": 538,
+            "fps": 26.891203935597435,
+            "per_second_fps": [
+              26.0,
+              25.0,
+              29.0,
+              29.0,
+              27.0,
+              26.0,
+              28.0,
+              28.0,
+              28.0,
+              28.0,
+              29.0,
+              27.0,
+              26.0,
+              27.0,
+              29.0,
+              28.0,
+              22.0,
+              26.0,
+              21.0,
+              29.0,
+              0.0
+            ]
+          },
+          "delivery_capture_age_ms": {
+            "count": 511,
+            "p50": 98.38062566814187,
+            "p95": 132.9927977776606,
+            "p99": 145.77189283354528,
+            "max": 164.1304157783452
+          },
+          "paint_capture_age_ms": {
+            "count": 511,
+            "p50": 99.52216655437951,
+            "p95": 134.5065940558925,
+            "p99": 146.4371181333263,
+            "max": 165.44169522239827
+          },
+          "paint_gaps_ms": {
+            "count": 539,
+            "p50": 32.96072899865976,
+            "p95": 71.38344459926884,
+            "p99": 177.5365841206076,
+            "max": 213.53681800064805
+          },
+          "paint_gaps_over_500ms": 0,
+          "rtp_payload_kbps": 757.1185395850093
+        },
+        "right": {
+          "first_paint_ms": 1601.7344899992167,
+          "dimensions": [
+            [
+              640,
+              480
+            ]
+          ],
+          "delivered": {
+            "count": 488,
+            "fps": 24.392021413701762,
+            "per_second_fps": [
+              22.0,
+              28.0,
+              27.0,
+              29.0,
+              29.0,
+              23.0,
+              28.0,
+              24.0,
+              29.0,
+              30.0,
+              10.0,
+              16.0,
+              28.0,
+              30.0,
+              10.0,
+              26.0,
+              24.0,
+              15.0,
+              30.0,
+              29.0,
+              152.85929425297954
+            ]
+          },
+          "painted": {
+            "count": 488,
+            "fps": 24.392021413701762,
+            "per_second_fps": [
+              22.0,
+              28.0,
+              27.0,
+              29.0,
+              29.0,
+              23.0,
+              28.0,
+              24.0,
+              29.0,
+              30.0,
+              10.0,
+              16.0,
+              28.0,
+              30.0,
+              10.0,
+              26.0,
+              24.0,
+              15.0,
+              30.0,
+              29.0,
+              152.85929425297954
+            ]
+          },
+          "delivery_capture_age_ms": {
+            "count": 462,
+            "p50": 96.24224861181574,
+            "p95": 132.67645089499638,
+            "p99": 145.18474556747606,
+            "max": 158.18959188982262
+          },
+          "paint_capture_age_ms": {
+            "count": 462,
+            "p50": 97.52802844377584,
+            "p95": 134.36300139455852,
+            "p99": 148.61690481126058,
+            "max": 158.77822788934282
+          },
+          "paint_gaps_ms": {
+            "count": 489,
+            "p50": 33.154880000438425,
+            "p95": 68.10914559973743,
+            "p99": 193.13043416041188,
+            "max": 930.8179109993944
+          },
+          "paint_gaps_over_500ms": 2,
+          "rtp_payload_kbps": 753.8599251838534
+        }
+      }
+    }
+  }
+}

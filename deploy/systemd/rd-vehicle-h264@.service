@@ -1,0 +1,27 @@
+[Unit]
+Description=Remote driving H.264 media instance %i
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+User=rd-vehicle
+Group=rd-vehicle
+SupplementaryGroups=video render
+Environment=RD_VEHICLE__LOGGING__DIRECTORY=null
+EnvironmentFile=/etc/remote-driving/%i-h264.env
+StateDirectory=remote-driving/%i-h264
+WorkingDirectory=/var/lib/remote-driving/%i-h264
+ExecStart=/usr/bin/env /opt/remote-driving/%i/h264-venv/bin/rd-vehicle-h264
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=15
+UMask=0027
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
