@@ -39,6 +39,7 @@ class VideoDisplay(QWidget):
         self._image = QImage()
         self._resolution = (0, 0)
         self._pending_capture = None
+        self._pending_uncertainty_s = None
         self._latency_samples = deque(maxlen=7)
         self._last_frame_id = self._presented_id = -1
         self._on_presented = None
@@ -59,7 +60,13 @@ class VideoDisplay(QWidget):
         self.update()
 
     def update_frame(
-        self, frame: np.ndarray, frame_id: int, *, on_presented=None, captured_at=None
+        self,
+        frame: np.ndarray,
+        frame_id: int,
+        *,
+        on_presented=None,
+        captured_at=None,
+        capture_uncertainty_s=None,
     ) -> None:
         if frame is None or frame_id == self._last_frame_id:
             return
@@ -81,6 +88,7 @@ class VideoDisplay(QWidget):
             self.setAccessibleDescription("")
         self._last_frame_id = frame_id
         self._pending_capture = captured_at
+        self._pending_uncertainty_s = capture_uncertainty_s
         self._on_presented = on_presented
         if self._debug_overlay:
             self._display_time = time.strftime("%H:%M:%S")
@@ -122,11 +130,17 @@ class VideoDisplay(QWidget):
             self._count_painted_frame()
             self._presented_id = self._last_frame_id
             capture = self._pending_capture
+            uncertainty = self._pending_uncertainty_s
             painted_at = time.monotonic()
             if capture is None or capture > painted_at:
                 self._latency_samples.clear()
             else:
-                self._latency_samples.append((painted_at - capture) * 1000)
+                self._latency_samples.append(
+                    (
+                        (painted_at - capture) * 1000,
+                        uncertainty * 1000 if uncertainty is not None else None,
+                    )
+                )
             if self._on_presented is not None:
                 self._on_presented()
 
@@ -137,6 +151,7 @@ class VideoDisplay(QWidget):
         self.setAccessibleDescription(text)
         self._resolution = (0, 0)
         self._pending_capture = None
+        self._pending_uncertainty_s = None
         self._latency_samples.clear()
         self._last_frame_id = self._presented_id = -1
         self._on_presented = None
@@ -155,7 +170,13 @@ class VideoDisplay(QWidget):
     def get_latency_ms(self) -> int | None:
         if not self._latency_samples:
             return None
-        return round(median(self._latency_samples))
+        return round(median(sample[0] for sample in self._latency_samples))
+
+    def get_latency_uncertainty_ms(self) -> int | None:
+        samples = [
+            sample[1] for sample in self._latency_samples if sample[1] is not None
+        ]
+        return round(median(samples)) if samples else None
 
     def get_resolution(self) -> tuple[int, int]:
         return self._resolution

@@ -511,7 +511,10 @@ class MainWindow(QMainWindow):
             fps = display.get_fps()
             w, h = display.get_resolution()
             latency_ms = display.get_latency_ms()
-            self._multi_video_widget.set_camera_stats(key, fps, w, h, latency_ms)
+            uncertainty_ms = display.get_latency_uncertainty_ms()
+            self._multi_video_widget.set_camera_stats(
+                key, fps, w, h, latency_ms, uncertainty_ms
+            )
 
         if self._webrtc_connected:
             self._update_primary_video_status()
@@ -573,7 +576,12 @@ class MainWindow(QMainWindow):
         generation = self.fb.begin_session()
 
         def frame_received(
-            track_id, frame, source, captured_at=None, capture_estimate_at=None
+            track_id,
+            frame,
+            source,
+            captured_at=None,
+            capture_estimate_at=None,
+            capture_uncertainty_s=None,
         ):
             self.fb.put(
                 track_id,
@@ -582,6 +590,7 @@ class MainWindow(QMainWindow):
                 generation=generation,
                 captured_at=captured_at,
                 capture_estimate_at=capture_estimate_at,
+                capture_uncertainty_s=capture_uncertainty_s,
             )
 
         receiver.on_frame(

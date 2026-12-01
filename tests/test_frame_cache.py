@@ -206,17 +206,20 @@ def test_display_latency_uses_paint_sample_median_and_separate_safety_time(legac
                     "front", pixels, received_at=now,
                     captured_at=now - (age_ms + 20) / 1000,
                     capture_estimate_at=now - age_ms / 1000,
+                    capture_uncertainty_s=0.020,
                 )
                 widget.update()
                 display.repaint()
             assert gate.captures[-1] == now - (age_ms + 20) / 1000
 
         assert display.get_latency_ms() == 90  # median of the latest seven
+        assert display.get_latency_uncertainty_ms() == 20
         with patch("time.monotonic", return_value=200):
             display.repaint()
             assert display.get_latency_ms() == 90  # no new frame, no new sample
         widget.show_message_all("视频未连接")
         assert display.get_latency_ms() is None
+        assert display.get_latency_uncertainty_ms() is None
         widget.close()
         """,
     )

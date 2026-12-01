@@ -348,27 +348,33 @@ def test_dashboard_camera_stats_follow_each_painted_view_and_clear_on_loss(legac
         frame = np.zeros((180, 320, 3), dtype=np.uint8)
         now = time.monotonic()
         measurements = {
-            "front": (24, 83), "left": (18, 154), "right": (16, None), "back": (12, 227),
+            "front": (24, 83, 4), "left": (18, 154, 9),
+            "right": (16, None, None), "back": (12, 227, 12),
         }
         with patch("time.monotonic", return_value=now):
-            for view, (_, latency) in measurements.items():
+            for view, (_, latency, uncertainty) in measurements.items():
                 captured_at = now - latency / 1000 if latency is not None else None
-                window.fb.put(view, frame, received_at=now, captured_at=captured_at)
+                window.fb.put(
+                    view, frame, received_at=now, captured_at=captured_at,
+                    capture_uncertainty_s=(
+                        uncertainty / 1000 if uncertainty is not None else None
+                    ),
+                )
             app.processEvents()
             app.processEvents()
-            for view, (fps, _) in measurements.items():
+            for view, (fps, _, _) in measurements.items():
                 displays[view]._fps = fps
             window._update_camera_info()
-            assert text("front") == "320×180\u200324FPS\u200383ms"
-            assert text("left") == "320×180\u200318FPS\u2003154ms"
+            assert text("front") == "320×180\u200324\u200383±4ms"
+            assert text("left") == "320×180\u200318\u2003154±9ms"
             assert text("right") == "320×180\u200316FPS\u2003--ms"
-            assert text("back") == "320×180\u200312FPS\u2003227ms"
+            assert text("back") == "320×180\u200312\u2003227±12ms"
 
             previous = now - window.settings.video.stale_frame_ms / 1000 - 1
             window.fb.put("front", frame, received_at=previous)
             video.check_expiry()
             assert text("front") == unavailable
-            assert text("left") == "320×180\u200318FPS\u2003154ms"
+            assert text("left") == "320×180\u200318\u2003154±9ms"
             video.show_message_all("等待视频流...")
             assert all(text(view) == unavailable for view in displays)
 

@@ -216,6 +216,7 @@ class MultiVideoWidget(QWidget):
                         if frame.capture_estimate_at is not None
                         else frame.captured_at
                     ),
+                    capture_uncertainty_s=frame.capture_uncertainty_s,
                 )
             elif self._availability[cam] != state:
                 if cam == self._primary_view and self._video_gate is not None:
@@ -238,14 +239,31 @@ class MultiVideoWidget(QWidget):
         display = self._displays[view]
         width, height = display.get_resolution()
         self.set_camera_stats(
-            view, display.get_fps(), width, height, display.get_latency_ms()
+            view,
+            display.get_fps(),
+            width,
+            height,
+            display.get_latency_ms(),
+            display.get_latency_uncertainty_ms(),
         )
 
     def set_camera_stats(
-        self, key: str, fps: int, width: int, height: int, latency_ms: int | None
+        self,
+        key: str,
+        fps: int,
+        width: int,
+        height: int,
+        latency_ms: int | None,
+        uncertainty_ms: int | None = None,
     ) -> None:
         resolution = f"{width}×{height}" if width > 0 and height > 0 else "--×--"
-        latency = "--" if latency_ms is None else str(latency_ms)
+        latency = (
+            "--"
+            if latency_ms is None
+            else str(latency_ms)
+            if uncertainty_ms is None
+            else f"{latency_ms}±{uncertainty_ms}"
+        )
         text = f"{resolution}{_METRIC_SEPARATOR}{fps or '--'}FPS{_METRIC_SEPARATOR}{latency}ms"
         # Keep the auxiliary camera headers on one row at the minimum video width.
         if len(text) > 19:
@@ -255,7 +273,8 @@ class MultiVideoWidget(QWidget):
             label.setText(text)
         label.setToolTip(
             f"分辨率 {resolution} · 实际绘制帧率 {fps or '--'} FPS · "
-            f"最近已绘制帧估算延迟中位数 {latency} ms"
+            f"最近已绘制帧从车辆读取完成到 Qt 绘制完成的估算延迟"
+            f"中位数 {latency} ms"
         )
         label.setAccessibleDescription(label.toolTip())
 

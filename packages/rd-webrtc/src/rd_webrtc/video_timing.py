@@ -283,7 +283,10 @@ class ReceiverTiming:
         delta = (pts + origin - anchor_ticks + (1 << 31)) & MASK
         remote_capture = anchor_remote_time + (delta - (1 << 31)) / RATE
         estimated = model.local_time(remote_capture)
-        uncertainty = model.uncertainty_s
+        sync_age = max(0.0, now - model.updated_at)
+        # A fresh probe arrives every second in steady state. Grow the bound
+        # while extrapolating so an aging model never looks more precise.
+        uncertainty = model.uncertainty_s + sync_age * MAX_DRIFT
         if not math.isfinite(estimated) or estimated > now:
             return None
         return CaptureEstimate(
@@ -291,7 +294,7 @@ class ReceiverTiming:
             earliest_at=estimated - uncertainty,
             latest_at=estimated + uncertainty,
             uncertainty_s=uncertainty,
-            sync_age_s=max(0.0, now - model.updated_at),
+            sync_age_s=sync_age,
             minimum_rtt_s=model.minimum_rtt_s,
             drift_ppm=(model.slope - 1.0) * 1e6,
         )

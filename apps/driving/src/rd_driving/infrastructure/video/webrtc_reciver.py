@@ -167,15 +167,15 @@ class WebRTCReceiver(MediaSession):
                     raise PermissionError("video source identity is missing")
                 if self._on_frame is not None:
                     if self._include_capture_time:
-                        captured_at = (
-                            timing.capture_time(receiver, frame.pts, conservative=True)
+                        estimate = (
+                            timing.capture_estimate(receiver, frame.pts)
                             if receiver is not None
                             else None
                         )
-                        capture_estimate_at = (
-                            captured_at + timing.probe_error_s
-                            if captured_at is not None
-                            else None
+                        captured_at = estimate.earliest_at if estimate else None
+                        capture_estimate_at = estimate.estimated_at if estimate else None
+                        capture_uncertainty_s = (
+                            estimate.uncertainty_s if estimate else None
                         )
                         if outage is not None and outage.needs_reconnect(
                             track.id, captured_at, time.monotonic()
@@ -187,7 +187,12 @@ class WebRTCReceiver(MediaSession):
                             return
                         if self._include_capture_estimate:
                             self._on_frame(
-                                track.id, pixels, source, captured_at, capture_estimate_at
+                                track.id,
+                                pixels,
+                                source,
+                                captured_at,
+                                capture_estimate_at,
+                                capture_uncertainty_s,
                             )
                         else:
                             self._on_frame(track.id, pixels, source, captured_at)
