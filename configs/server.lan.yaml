@@ -4,7 +4,7 @@ services: [signaling, relay]
 logging:
   level: INFO
 signaling:
-  host: 192.168.3.7
+  host: 192.168.1.220
   port: 8765
   max_peers_per_room: 2
   max_message_bytes: 65536
@@ -16,7 +16,7 @@ signaling:
     cert: tls/lan-server.pem
     key: tls/lan-server.key
 relay:
-  host: 192.168.3.7
+  host: 192.168.1.220
   port: 4433
   tls:
     cert: tls/lan-server.pem
