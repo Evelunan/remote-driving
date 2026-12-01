@@ -55,7 +55,7 @@ def test_dashboard_fits_four_cameras_and_key_metrics(legacy_python, theme):
                 assert title.geometry().right() < label.geometry().left()
                 assert title.geometry().center().y() == label.geometry().center().y()
                 assert label.width() >= label.fontMetrics().horizontalAdvance(label.text())
-                assert label.text() == "1920×1080·60·999ms"
+                assert label.text() == "1920×1080\u200360\u2003999ms"
                 assert "60 FPS" in label.toolTip()
                 assert "60 FPS" in label.accessibleDescription()
             for item in (
@@ -211,7 +211,7 @@ def test_dashboard_camera_stats_follow_each_painted_view_and_clear_on_loss(legac
         def text(view):
             return metrics[view].text()
 
-        unavailable = "--×--·--FPS·--ms"
+        unavailable = "--×--\u2003--FPS\u2003--ms"
         window._update_camera_info()
         assert all(text(view) == unavailable for view in displays)
 
@@ -229,16 +229,16 @@ def test_dashboard_camera_stats_follow_each_painted_view_and_clear_on_loss(legac
             for view, (fps, _) in measurements.items():
                 displays[view]._fps = fps
             window._update_camera_info()
-            assert text("front") == "320×180·24FPS·83ms"
-            assert text("left") == "320×180·18FPS·154ms"
-            assert text("right") == "320×180·16FPS·--ms"
-            assert text("back") == "320×180·12FPS·227ms"
+            assert text("front") == "320×180\u200324FPS\u200383ms"
+            assert text("left") == "320×180\u200318FPS\u2003154ms"
+            assert text("right") == "320×180\u200316FPS\u2003--ms"
+            assert text("back") == "320×180\u200312FPS\u2003227ms"
 
             previous = now - window.settings.video.stale_frame_ms / 1000 - 1
             window.fb.put("front", frame, received_at=previous)
             video.check_expiry()
             assert text("front") == unavailable
-            assert text("left") == "320×180·18FPS·154ms"
+            assert text("left") == "320×180\u200318FPS\u2003154ms"
             video.show_message_all("等待视频流...")
             assert all(text(view) == unavailable for view in displays)
 

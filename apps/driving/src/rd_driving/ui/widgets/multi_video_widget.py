@@ -27,7 +27,8 @@ DEFAULT_LABELS = {
     "left": "左视",
     "right": "右视",
 }
-_EMPTY_CAMERA_METRICS = "--×--·--FPS·--ms"
+_METRIC_SEPARATOR = "\u2003"
+_EMPTY_CAMERA_METRICS = f"--×--{_METRIC_SEPARATOR}--FPS{_METRIC_SEPARATOR}--ms"
 
 
 class _FrameWakeup(QObject):
@@ -213,10 +214,10 @@ class MultiVideoWidget(QWidget):
     ) -> None:
         resolution = f"{width}×{height}" if width > 0 and height > 0 else "--×--"
         latency = "--" if latency_ms is None else str(latency_ms)
-        text = f"{resolution}·{fps or '--'}FPS·{latency}ms"
+        text = f"{resolution}{_METRIC_SEPARATOR}{fps or '--'}FPS{_METRIC_SEPARATOR}{latency}ms"
         # Keep the auxiliary camera headers on one row at the minimum video width.
         if len(text) > 19:
-            text = f"{resolution}·{fps or '--'}·{latency}ms"
+            text = f"{resolution}{_METRIC_SEPARATOR}{fps or '--'}{_METRIC_SEPARATOR}{latency}ms"
         label = self._metrics[key]
         if label.text() != text:
             label.setText(text)
