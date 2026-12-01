@@ -49,7 +49,6 @@ class Navbar(QFrame):
         super().__init__(parent)
         self.setObjectName("drivingNavbar")
         self._actions: dict[str, QPushButton] = {}
-        self._control_tone = "waiting"
 
         self._layout = QHBoxLayout(self)
         self._layout.setContentsMargins(16, 8, 16, 8)
@@ -87,14 +86,6 @@ class Navbar(QFrame):
         self._add_field(target, "受控车辆", self._target_text)
         self._layout.addWidget(target, 1)
         self._layout.addStretch(2)
-
-        self._control_status = QLabel("等待连接", objectName="navControlStatus")
-        self._control_status.setTextFormat(Qt.TextFormat.PlainText)
-        self._control_status.setAccessibleName("控制状态")
-        self._control_field = QFrame(objectName="navControlField")
-        self._control_field.setMinimumWidth(212)
-        self._add_field(self._control_field, "控制状态", self._control_status)
-        self._layout.addWidget(self._control_field)
 
         self.set_room(None)
         self.set_control_target(None)
@@ -140,7 +131,6 @@ class Navbar(QFrame):
             }}
             """
         )
-        self._update_control_style()
         for button in self._actions.values():
             self._apply_button_style(button)
 
@@ -163,34 +153,6 @@ class Navbar(QFrame):
         self._room_caption.setText("车辆")
         self._room_text.set_identifier(
             f"{vehicle_name} ({vehicle_id})" if vehicle_name else vehicle_id
-        )
-
-    def set_control_status(self, text: str, *, tone: str = "waiting") -> None:
-        self._control_status.setText(text)
-        self._control_status.setAccessibleDescription(text)
-        if tone != self._control_tone:
-            self._control_tone = tone
-            self._update_control_style()
-
-    def _update_control_style(self) -> None:
-        theme = self._theme
-        color = {"active": theme.success, "blocked": theme.error}.get(
-            self._control_tone, theme.warning
-        )
-        self._control_field.setStyleSheet(
-            f"""
-            #navControlField {{
-                background: {theme.bg_primary};
-                border: 1px solid {theme.border};
-                border-left: 3px solid {color};
-                border-radius: 5px;
-            }}
-            #navControlStatus {{
-                color: {color};
-                font-size: 14px;
-                font-weight: 600;
-            }}
-            """
         )
 
     def add_action(

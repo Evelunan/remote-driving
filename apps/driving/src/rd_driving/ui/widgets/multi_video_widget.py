@@ -20,6 +20,7 @@ from ..components import VideoDisplay
 # Keep the programmatic layout name for existing callers.
 LAYOUT_FRONT_DOMINANT = "front_dominant"
 LAYOUT_GRID = "grid"
+LAYOUT_DRIVING = "driving"
 
 CAMERA_NAMES = ("front", "back", "left", "right")
 AUXILIARY_ORDER = ("left", "back", "right", "front")
@@ -72,7 +73,7 @@ class MultiVideoWidget(QWidget):
         self._grid = QGridLayout(self)
         self._grid.setContentsMargins(0, 0, 0, 0)
         self._grid.setSpacing(8)
-        for column in range(6):
+        for column in range(32):
             self._grid.setColumnStretch(column, 1)
 
         self._displays: dict[str, VideoDisplay] = {}
@@ -134,12 +135,20 @@ class MultiVideoWidget(QWidget):
     # ------------------------------------------------------------------ #
 
     def _apply_layout(self, mode: str) -> None:
-        if mode == LAYOUT_GRID:
+        if mode == LAYOUT_DRIVING:
             positions = (
-                ("front", 0, 0, 3),
-                ("back", 0, 3, 3),
-                ("left", 1, 0, 3),
-                ("right", 1, 3, 3),
+                ("left", 0, 0, 1, 8),
+                ("front", 0, 8, 1, 16),
+                ("right", 0, 24, 1, 8),
+                ("back", 1, 8, 1, 16),
+            )
+            row_weights = (4, 3)
+        elif mode == LAYOUT_GRID:
+            positions = (
+                ("front", 0, 0, 1, 16),
+                ("back", 0, 16, 1, 16),
+                ("left", 1, 0, 1, 16),
+                ("right", 1, 16, 1, 16),
             )
             row_weights = (1, 1)
         else:
@@ -147,16 +156,19 @@ class MultiVideoWidget(QWidget):
             auxiliary_views = (
                 cam for cam in AUXILIARY_ORDER if cam != self._primary_view
             )
-            positions = ((self._primary_view, 0, 0, 6),) + tuple(
-                (cam, 1, column * 2, 2) for column, cam in enumerate(auxiliary_views)
+            positions = ((self._primary_view, 0, 0, 1, 32),) + tuple(
+                (cam, 1, column, 1, span)
+                for cam, column, span in zip(
+                    auxiliary_views, (0, 11, 21), (11, 10, 11)
+                )
             )
             row_weights = (3, 1)
         for row, weight in enumerate(row_weights):
             self._grid.setRowStretch(row, weight)
-        for name, row, column, span in positions:
+        for name, row, column, row_span, column_span in positions:
             cell = self._cells[name]
             self._grid.removeWidget(cell)
-            self._grid.addWidget(cell, row, column, 1, span)
+            self._grid.addWidget(cell, row, column, row_span, column_span)
         self._layout_mode = mode
 
     def set_layout(self, mode: str) -> None:

@@ -9,15 +9,14 @@ import time
 from dataclasses import replace
 
 from PyQt6.QtCore import QTimer, pyqtSignal
-from PyQt6.QtGui import QFont
+from PyQt6.QtGui import QActionGroup, QFont
 from PyQt6.QtWidgets import (
     QApplication,
-    QButtonGroup,
     QFrame,
     QHBoxLayout,
     QLabel,
     QMainWindow,
-    QPushButton,
+    QMenuBar,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -40,6 +39,7 @@ from rd_driving.shutdown import shutdown_deadline, shutdown_signals
 from rd_driving.ui.widgets import LoginPage
 from rd_driving.ui.widgets.multi_video_widget import (
     CAMERA_NAMES,
+    LAYOUT_DRIVING,
     LAYOUT_FRONT_DOMINANT,
     LAYOUT_GRID,
     MultiVideoWidget,
@@ -104,11 +104,9 @@ class MainWindow(QMainWindow):
 
         # WebRTC 连接状态标记（只有连接成功后才允许显示视频传输状态）
         self._webrtc_connected = False
-        self._telemetry_at = None
         self._vehicle_status_deadline = None
         self._local_input_deadline = None
         self._command_deadline = None
-        self._command_confirmed_once = False
         self.fb = FrameBuffer()
 
         # 登录数据
@@ -170,34 +168,21 @@ class MainWindow(QMainWindow):
                 self._on_control_confirmation_expired()
                 return
             self._command_deadline = data["deadline"]
-            self._command_confirmed_once = True
-            sample = data["sample"]
-            self._control_panel.set_command_status(
-                sample.throttle * 100, sample.brake * 100,
-                sample.steering * 100, data["elapsed_ms"],
-            )
+            self._control_panel.set_command_status(data["elapsed_ms"])
 
     def _on_control_confirmation_expired(self):
         self._command_deadline = None
         if self._services_running and self._control_panel:
-            self._control_panel.clear_command_status(
-                "确认已过期" if self._command_confirmed_once else "待确认"
-            )
+            self._control_panel.clear_command_status()
 
     def _on_vehicle_status(self, data):
-        if self._services_running and self._control_panel is not None:
-            if "status" in data:
-                if data["deadline"] <= time.monotonic():
-                    self._vehicle_status_deadline = None
-                    self._control_panel.clear_vehicle_status("反馈已过期")
-                    return
-                self._vehicle_status_deadline = data["deadline"]
-                self._control_panel.set_vehicle_status(data["status"])
+        if self._services_running and self._control_panel is not None and "status" in data:
+            if data["deadline"] <= time.monotonic():
+                self._vehicle_status_deadline = None
+                self._control_panel.clear_vehicle_status("反馈已过期")
                 return
-            self._control_panel.set_measured_status(
-                data["linear_mps"], data["angular_radps"]
-            )
-            self._telemetry_at = time.monotonic()
+            self._vehicle_status_deadline = data["deadline"]
+            self._control_panel.set_vehicle_status(data["status"])
 
     def _expire_telemetry(self):
         now = time.monotonic()
@@ -210,14 +195,6 @@ class MainWindow(QMainWindow):
                 and self._control_panel is not None):
             self._control_panel.clear_vehicle_status("反馈已过期")
             self._vehicle_status_deadline = None
-        if (
-            self._telemetry_at is not None
-            and self._control_panel is not None
-            and time.monotonic() - self._telemetry_at
-            >= self.settings.control.command_timeout_ms / 1000
-        ):
-            self._control_panel.clear_measured_status()
-            self._telemetry_at = None
 
     def _on_usb_status_changed(self, ok: bool, text: str):
         if not ok:
@@ -259,15 +236,8 @@ class MainWindow(QMainWindow):
         self._refresh_control_action()
         if self._control_panel is not None:
             self._control_panel.set_connection_status("control", state == "active", text)
-        if self._navbar is not None:
-            tone = "waiting"
-            if state == "active":
-                tone = "active"
-            elif state in {"paused", "channel_busy", "vehicle_changed", "disconnected"}:
-                tone = "blocked"
-            self._navbar.set_control_status(text, tone=tone)
-            if state != "active":
-                self._on_control_target_changed(None)
+        if state != "active":
+            self._on_control_target_changed(None)
         if state != "active":
             self._clear_execution_feedback()
 
@@ -291,12 +261,9 @@ class MainWindow(QMainWindow):
             self._refresh_control_action()
 
     def _clear_execution_feedback(self):
-        self._telemetry_at = None
         self._command_deadline = None
-        self._command_confirmed_once = False
         if self._control_panel is not None:
             self._control_panel.clear_command_status()
-            self._control_panel.clear_measured_status()
 
     def _clear_feedback(self):
         self._clear_execution_feedback()
@@ -358,19 +325,60 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
+        # 驾驶页菜单位于窗口标题栏下方，仅在会话页显示。
+        menu_bar = QMenuBar(self._control_page)
+        menu_bar.setNativeMenuBar(False)
+        menu_bar.setStyleSheet(self._menu_style())
+        self._menu_bar = menu_bar
+        self._view_menu = menu_bar.addMenu("视图")
+        layout_group = QActionGroup(menu_bar)
+        layout_group.setExclusive(True)
+        self._layout_actions = {}
+        for mode, title in (
+            (LAYOUT_DRIVING, "驾驶视图（左 · 前 · 右）"),
+            (LAYOUT_FRONT_DOMINANT, "主画面优先"),
+            (LAYOUT_GRID, "四宫格"),
+        ):
+            action = self._view_menu.addAction(title)
+            action.setCheckable(True)
+            action.setChecked(mode == self._video_layout_mode)
+            action.triggered.connect(lambda checked, selected=mode: self._set_video_layout(selected))
+            layout_group.addAction(action)
+            self._layout_actions[mode] = action
+        self._view_menu.addSeparator()
+        self._details_action = self._view_menu.addAction("隐藏详细状态")
+        self._details_action.setCheckable(True)
+        self._details_action.setChecked(True)
+        self._details_action.triggered.connect(self._toggle_details)
+        session_menu = menu_bar.addMenu("会话")
+        self._logout_action = session_menu.addAction("退出会话", self._logout)
+        layout.addWidget(menu_bar)
+
         # 导航栏
         self._navbar = UIFactory.create_navbar()
 
         self._navbar.set_room(self._room)
         self._navbar.set_session(self._session_id)
-        self._navbar.add_action("退出会话", self._logout, style="secondary")
         layout.addWidget(self._navbar.get_widget())
 
-        # 内容区 - 使用 QFrame 作为容器确保子组件等高
+        # 操作入口置于顶栏；车辆反馈与其他详细状态保留在右侧栏。
+        self._control_panel = UIFactory.create_control_panel()
+        self._control_panel.video_toggle_requested.connect(self._toggle_video)
+        self._control_panel.control_toggle_requested.connect(self._toggle_control)
+        self._control_panel.set_media_reconnect_callback(self._reconnect_media)
+        self._control_panel.set_control_reconnect_callback(self._reconnect_control)
+        self._control_panel.set_usb_connect_callback(self._connect_usb)
+        actions = self._control_panel._action_area
+        self._control_panel.layout().removeWidget(actions)
+        actions.setParent(self._navbar)
+        actions.setMinimumWidth(260)
+        self._navbar._layout.addWidget(actions)
+
+        # 视频区域只放四路画面，默认放大安全主视角。
         content = QFrame()
         content.setStyleSheet("background: transparent; border: none;")
         content_layout = QHBoxLayout(content)
-        content_layout.setContentsMargins(16, 12, 16, 12)
+        content_layout.setContentsMargins(16, 8, 16, 8)
         content_layout.setSpacing(12)
 
         self._multi_video_widget = MultiVideoWidget(
@@ -382,45 +390,7 @@ class MainWindow(QMainWindow):
         )
         self._multi_video_widget.apply_theme(self._theme)
         self._multi_video_widget.set_layout(self._video_layout_mode)
-        video_area = QWidget()
-        video_layout = QVBoxLayout(video_area)
-        video_layout.setContentsMargins(0, 0, 0, 0)
-        video_layout.setSpacing(8)
-        toolbar = QWidget()
-        toolbar_layout = QHBoxLayout(toolbar)
-        toolbar_layout.setContentsMargins(0, 0, 0, 0)
-        toolbar_layout.setSpacing(8)
-        toolbar_layout.addWidget(QLabel("画面布局"))
-        self._layout_buttons = {}
-        self._layout_button_group = QButtonGroup(toolbar)
-        self._layout_button_group.setExclusive(True)
-        for mode, title in (
-            (LAYOUT_FRONT_DOMINANT, "主画面优先"),
-            (LAYOUT_GRID, "四宫格"),
-        ):
-            button = QPushButton(title)
-            button.setObjectName(f"videoLayout_{mode}")
-            button.setAccessibleName(f"{title}布局")
-            button.setCheckable(True)
-            button.setChecked(mode == self._video_layout_mode)
-            button.setMinimumHeight(36)
-            button.setStyleSheet(self._theme.get_button_style(compact=True))
-            button.clicked.connect(lambda checked, selected=mode: self._set_video_layout(selected))
-            self._layout_button_group.addButton(button)
-            self._layout_buttons[mode] = button
-            toolbar_layout.addWidget(button)
-        toolbar_layout.addStretch()
-        video_layout.addWidget(toolbar)
-        video_layout.addWidget(self._multi_video_widget, 1)
-        self._control_panel = UIFactory.create_control_panel()
-        self._control_panel.video_toggle_requested.connect(self._toggle_video)
-        self._control_panel.control_toggle_requested.connect(self._toggle_control)
-        self._control_panel.set_media_reconnect_callback(self._reconnect_media)
-        self._control_panel.set_control_reconnect_callback(self._reconnect_control)
-        self._control_panel.set_usb_connect_callback(self._connect_usb)
-
-        # 直接添加组件，不设置 alignment，让 QHBoxLayout 自动拉伸高度
-        content_layout.addWidget(video_area, 1)
+        content_layout.addWidget(self._multi_video_widget, 1)
         content_layout.addWidget(self._control_panel, 0)
         layout.addWidget(content, 1)
 
@@ -430,7 +400,45 @@ class MainWindow(QMainWindow):
     def _set_video_layout(self, mode: str) -> None:
         self._video_layout_mode = mode
         self._multi_video_widget.set_layout(mode)
-        self._layout_buttons[mode].setChecked(True)
+        self._layout_actions[mode].setChecked(True)
+
+    def _menu_style(self) -> str:
+        theme = self._theme
+        return f"""
+            QMenuBar {{
+                background: {theme.bg_secondary};
+                color: {theme.text_primary};
+                border-bottom: 1px solid {theme.border};
+                font-family: "{theme.get_font_family()}";
+                padding: 2px 10px;
+            }}
+            QMenuBar::item {{ padding: 5px 12px; }}
+            QMenuBar::item:selected {{
+                background: {theme.bg_tertiary};
+                color: {theme.text_primary};
+            }}
+            QMenu {{
+                background: {theme.bg_secondary};
+                color: {theme.text_primary};
+                border: 1px solid {theme.border};
+                font-family: "{theme.get_font_family()}";
+                padding: 4px;
+            }}
+            QMenu::item {{ padding: 7px 28px 7px 12px; }}
+            QMenu::item:selected {{
+                background: {theme.bg_tertiary};
+                color: {theme.text_primary};
+            }}
+            QMenu::separator {{
+                height: 1px;
+                background: {theme.border};
+                margin: 4px 8px;
+            }}
+        """
+
+    def _toggle_details(self, visible: bool) -> None:
+        self._control_panel.setVisible(visible)
+        self._details_action.setText("隐藏详细状态" if visible else "显示详细状态")
 
     def _create_footer(self) -> QFrame:
         footer = QFrame()
@@ -797,8 +805,8 @@ class MainWindow(QMainWindow):
         message = {
             "close": "正在关闭驾驶端",
         }.get(action, "正在退出会话")
-        if self._navbar is not None:
-            self._navbar.set_control_status(message)
+        if self._control_panel is not None:
+            self._control_panel.set_connection_status("control", False, message)
         self._clear_feedback()
         if self._control_panel is not None:
             if action == "close":

@@ -264,7 +264,7 @@ def test_layout_switch_preserves_displays_and_presentation_evidence(legacy_pytho
         widget.resize(1190, 780)
         app.processEvents()
         assert gate.observe.call_count == 1
-        for index, mode in enumerate(("grid", "front_dominant") * 3, start=1):
+        for index, mode in enumerate(("grid", "driving", "front_dominant") * 2, start=1):
             widget.set_layout(mode)
             app.processEvents()
             assert gate.observe.call_count == index

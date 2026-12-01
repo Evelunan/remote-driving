@@ -362,14 +362,9 @@ def test_gui_settings_and_login_close_without_uninitialized_thread(legacy_python
         assert window._stats_timer.interval() == 777
         assert window._multi_video_widget._stale_after_s == 0.222
         window._services_running = True
-        window._on_vehicle_status({"linear_mps": 1.2, "angular_radps": 0.4})
-        assert "1.20 m/s" in window._control_panel._measurement_note.text()
-        window._telemetry_at -= 1
-        window._expire_telemetry()
-        assert "过期" in window._control_panel._measurement_note.text()
-        window._on_vehicle_status({"linear_mps": 1.2, "angular_radps": 0.4})
+        assert window._control_panel._command_state.get_value() == '未收到'
         window._on_quic_status_changed(False, "离线")
-        assert "过期" in window._control_panel._measurement_note.text()
+        assert window._control_panel._command_state.get_value() == '未收到'
         window._login_page.close()
         window.close()
         app.processEvents()

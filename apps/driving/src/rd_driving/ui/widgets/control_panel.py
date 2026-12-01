@@ -28,7 +28,7 @@ class _SessionButton(QPushButton):
 
 
 class ControlPanel(QFrame):
-    """将关键状态置于上方，将低频查看的诊断放入折叠区域。"""
+    """显示车辆反馈、驾驶端输入和连接状态。"""
 
     video_toggle_requested = pyqtSignal()
     control_toggle_requested = pyqtSignal()
@@ -88,9 +88,7 @@ class ControlPanel(QFrame):
 
         self._setup_vehicle_status()
         self._setup_local_input()
-        self._setup_confirmation()
         self._setup_connections()
-        self._setup_diagnostics()
         self._layout.addStretch()
         self._scroll_area.setWidget(self._panel)
         outer_layout.addWidget(self._scroll_area)
@@ -101,21 +99,6 @@ class ControlPanel(QFrame):
         card.layout().setContentsMargins(6, 3, 6, 3)
         card.set_spacing(4)
         return card
-
-    @staticmethod
-    def _disclosure(label, content):
-        button = QPushButton(f"展开{label}")
-        button.setCheckable(True)
-        button.setMinimumHeight(30)
-        button.setCursor(Qt.CursorShape.PointingHandCursor)
-        content.hide()
-
-        def set_expanded(expanded):
-            content.setVisible(expanded)
-            button.setText(f"{'收起' if expanded else '展开'}{label}")
-
-        button.toggled.connect(set_expanded)
-        return button
 
     def _setup_connections(self):
         self._conn_card = self._section("系统连接")
@@ -153,11 +136,6 @@ class ControlPanel(QFrame):
 
         self._layout.addWidget(self._conn_card)
 
-    def _setup_diagnostics(self):
-        self._setup_vehicle_diagnostics()
-        self._layout.addWidget(self._vehicle_details_button)
-        self._layout.addWidget(self._vehicle_details)
-
     def _setup_local_input(self):
         self._input_card = self._section("驾驶端输入")
         self._input_note = QLabel("输入：等待采样")
@@ -170,6 +148,13 @@ class ControlPanel(QFrame):
             "steering": StatItem("转向输入", "%"),
         }
         self._input_stats["brake"].setToolTip("制动输入转换为零速请求。")
+        self._command_state = StatItem("指令状态")
+        self._command_state.setToolTip(
+            "收到表示车辆端控制接口处理成功并回复；未收到表示当前没有有效回复。"
+            "车辆实际状态请看车辆反馈。"
+        )
+        self._command_delay = StatItem("指令延迟", "ms")
+        self._command_delay.setToolTip("驾驶端输入采样到收到车辆端处理回复的耗时。")
         grid = QGridLayout()
         grid.setHorizontalSpacing(10)
         grid.setVerticalSpacing(4)
@@ -180,10 +165,13 @@ class ControlPanel(QFrame):
             self._input_stats["steering"],
             self._input_stats["throttle"],
             self._input_stats["brake"],
+            self._command_state,
+            self._command_delay,
         )
         for index, widget in enumerate(metrics):
             grid.addWidget(widget, index // 2, index % 2)
         self._input_card.add_layout(grid)
+        self.clear_command_status()
         self._layout.addWidget(self._input_card)
 
     def _setup_vehicle_status(self):
@@ -193,68 +181,27 @@ class ControlPanel(QFrame):
         self._vehicle_stats = {
             "speed_mps": StatItem("实际车速", "m/s"),
             "steering_deg": StatItem("转向角", "°"),
-            "shift_level": StatItem("反馈挡位"),
-            "is_autodrive": StatItem("自动驾驶使能"),
-            "p_status": StatItem("底盘制动反馈"),
-            "left_wheel_mps": StatItem("左轮速度", "m/s"),
-            "right_wheel_mps": StatItem("右轮速度", "m/s"),
-            "drive_mode": StatItem("驾驶模式（原始编码）"),
+            "shift_level": StatItem("车辆挡位"),
+            "is_autodrive": StatItem("驾驶使能"),
         }
         self._vehicle_stats["shift_level"].setToolTip(
-            "1 为 D，3 为 R；2 在源码中为 N、底盘说明中为停止，不构成车辆已停稳的证明。"
+            "车辆当前上报的挡位，与驾驶端所选挡位分别显示。"
         )
-        self._vehicle_stats["p_status"].setToolTip(
-            "底盘返回的 p_status；与驾驶端的制动输入分别显示。"
+        self._vehicle_stats["is_autodrive"].setToolTip(
+            "底盘驾驶使能反馈；远程驾驶指令下发需要此状态已使能，不表示正在自主驾驶。"
         )
-        for keys in (
-            ("speed_mps", "shift_level", "steering_deg"),
-            ("p_status", "is_autodrive"),
-        ):
-            row = QHBoxLayout()
-            row.setSpacing(10)
-            for key in keys:
-                row.addWidget(self._vehicle_stats[key], 1, Qt.AlignmentFlag.AlignTop)
-            self._vehicle_card.add_layout(row)
+        metrics = QGridLayout()
+        metrics.setHorizontalSpacing(10)
+        metrics.setVerticalSpacing(4)
+        for column in range(4):
+            metrics.setColumnStretch(column, 1)
+        for column, key in enumerate((
+            "speed_mps", "shift_level", "steering_deg", "is_autodrive"
+        )):
+            metrics.addWidget(self._vehicle_stats[key], 0, column, Qt.AlignmentFlag.AlignTop)
+        self._vehicle_card.add_layout(metrics)
         self.clear_vehicle_status()
         self._layout.addWidget(self._vehicle_card)
-
-    def _setup_confirmation(self):
-        self._confirmation_card = self._section("指令确认")
-        self._confirmation_state = StatItem("接口状态")
-        self._command_stats = {
-            "throttle": StatItem("已确认油门（含方向）", "%"),
-            "brake": StatItem("已确认制动输入", "%"),
-            "steering": StatItem("已确认转向输入", "%"),
-            "elapsed": StatItem("采样至确认", "ms"),
-        }
-        confirmation = QGridLayout()
-        confirmation.setHorizontalSpacing(10)
-        confirmation.setColumnStretch(0, 1)
-        confirmation.setColumnStretch(1, 1)
-        confirmation.addWidget(self._confirmation_state, 0, 0)
-        confirmation.addWidget(self._command_stats["elapsed"], 0, 1)
-        self._confirmation_card.add_layout(confirmation)
-        self._confirmation_note = QLabel("接口确认仅表示车端接口调用完成。")
-        self._confirmation_note.setToolTip("底盘实际状态和停车确认各有独立反馈。")
-        self._confirmation_note.setWordWrap(True)
-        self._confirmation_card.add_widget(self._confirmation_note)
-        self.clear_command_status()
-        self._layout.addWidget(self._confirmation_card)
-
-    def _setup_vehicle_diagnostics(self):
-        self._vehicle_details = QWidget()
-        self._vehicle_details_button = self._disclosure("诊断详情", self._vehicle_details)
-        details = QGridLayout(self._vehicle_details)
-        details.setContentsMargins(10, 6, 10, 6)
-        details.setHorizontalSpacing(10)
-        details.setVerticalSpacing(5)
-        for index, key in enumerate(("left_wheel_mps", "right_wheel_mps", "drive_mode")):
-            details.addWidget(self._vehicle_stats[key], index // 2, index % 2)
-        for index, key in enumerate(("throttle", "brake", "steering")):
-            details.addWidget(self._command_stats[key], 2 + index // 2, index % 2)
-        self._measurement_note = QLabel("独立遥测：未接入；停车确认：未接入")
-        self._measurement_note.setWordWrap(True)
-        details.addWidget(self._measurement_note, 4, 0, 1, 2)
 
     def set_vehicle_status(self, status: VehicleStatus):
         for key, item in self._vehicle_stats.items():
@@ -263,27 +210,22 @@ class ControlPanel(QFrame):
                 if key == "is_autodrive":
                     value = "已使能" if value else "未使能"
                 elif key == "shift_level":
-                    value = {1: "D 前进（1）", 2: "N／停止（2）", 3: "R 倒退（3）"}.get(
-                        value, f"未知（{value}）"
+                    raw_code = value
+                    value = {1: "前进挡", 2: "空挡／停止", 3: "倒挡"}.get(
+                        raw_code, "未知"
                     )
-                elif key == "p_status":
-                    value = "已触发" if value else "未触发"
+                    item.setToolTip(f"车辆上报的挡位：{value}；原始编码：{raw_code}。")
             item.set_value(value)
-        partial = any(value is None for value in vars(status).values())
+        partial = any(getattr(status, key) is None for key in self._vehicle_stats)
         self._vehicle_note.setText("反馈：实时，部分字段未知" if partial else "反馈：实时")
 
     def clear_vehicle_status(self, reason="反馈未接入"):
         for item in self._vehicle_stats.values():
             item.set_value(None)
-        self._vehicle_note.setText(reason)
-
-    def set_measured_status(self, linear_mps, angular_radps):
-        self._measurement_note.setText(
-            f"实测线速度：{linear_mps:.2f} m/s\n实测角速度：{angular_radps:.2f} rad/s\n停车反馈：尚未接入"
+        self._vehicle_stats["shift_level"].setToolTip(
+            "车辆当前上报的挡位，与驾驶端所选挡位分别显示。"
         )
-
-    def clear_measured_status(self):
-        self._measurement_note.setText("独立遥测：未接入或已过期；停车确认：尚未接入")
+        self._vehicle_note.setText(reason)
 
     def get_widget(self):
         return self
@@ -303,32 +245,22 @@ class ControlPanel(QFrame):
             """
         )
 
-        for card in (
-            self._vehicle_card, self._input_card, self._confirmation_card, self._conn_card,
-        ):
+        for card in (self._vehicle_card, self._input_card, self._conn_card):
             card.apply_theme(theme)
         for name in ("video", "control"):
             self._action_buttons[name].setStyleSheet(theme.get_button_style())
         self._gear.apply_theme(theme, prominent_label=True, value_size=19)
         for item in self._input_stats.values():
             item.apply_theme(theme, prominent_label=True, value_size=19)
+        self._command_state.apply_theme(theme, prominent_label=True, value_size=19)
+        self._command_delay.apply_theme(theme, prominent_label=True, value_size=19)
         for key, item in self._vehicle_stats.items():
             if key == "speed_mps":
                 item.apply_theme(theme, prominent_label=True, value_size=25)
             else:
                 item.apply_theme(theme, value_size=16)
-        for label in (
-            self._input_note, self._vehicle_note, self._confirmation_note, self._measurement_note
-        ):
+        for label in (self._input_note, self._vehicle_note):
             label.setStyleSheet(f"color: {theme.text_secondary}; font-size: 12px;")
-
-        self._vehicle_details_button.setStyleSheet(
-            theme.get_button_style(compact=True, emphasized=False)
-            + "QPushButton { text-align: left; padding-left: 10px; }"
-        )
-        self._confirmation_state.apply_theme(theme, value_size=16)
-        for item in self._command_stats.values():
-            item.apply_theme(theme, value_size=16)
 
     def get_connection_items(self) -> dict[str, IConnectionItem]:
         return self._connections
@@ -399,15 +331,10 @@ class ControlPanel(QFrame):
         elif name == "quic":
             self._action_buttons["quic"].setEnabled(text != "连接中")
 
-    def set_command_status(self, throttle, brake, steering, elapsed_ms):
-        self._confirmation_state.set_value("接口已确认")
-        for key, value in zip(
-            ("throttle", "brake", "steering", "elapsed"),
-            (throttle, brake, steering, elapsed_ms),
-        ):
-            self._command_stats[key].set_value(value)
+    def set_command_status(self, elapsed_ms):
+        self._command_state.set_value("收到")
+        self._command_delay.set_value(elapsed_ms)
 
-    def clear_command_status(self, reason="待确认"):
-        self._confirmation_state.set_value(reason)
-        for item in self._command_stats.values():
-            item.set_value("--")
+    def clear_command_status(self):
+        self._command_state.set_value("未收到")
+        self._command_delay.set_value(None)

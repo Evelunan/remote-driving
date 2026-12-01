@@ -256,7 +256,7 @@ def test_live_gui_keeps_status_during_manual_control_and_video_lifecycle(
             check_new_brake_ack()
             assert client.armed and client.epoch == epoch and client.connection is connection
             assert panel.get_connection_items()['control'].is_online()
-            assert window._navbar._control_status.text() == '发送中'
+            assert panel.get_connection_items()['control']._status_label.text() == '发送中'
             assert control_button.text() == '停止控制'
             # Deliver new frames again, with capture timestamps beyond the
             # driver's 300 ms limit but within the sender's 500 ms frame window.
@@ -285,7 +285,7 @@ def test_live_gui_keeps_status_during_manual_control_and_video_lifecycle(
             assert window.video_gate.snapshot().reason == 'capture_unknown_or_expired'
             assert video_row._status_label.text() == '主画面延迟未知或过高'
             assert panel.get_connection_items()['control'].is_online()
-            assert window._navbar._control_status.text() == '发送中'
+            assert panel.get_connection_items()['control']._status_label.text() == '发送中'
             assert control_button.text() == '停止控制'
             Device.axis = 64
             until(lambda: shared['controller'].commands[-1] == (2.5, 0.0))
@@ -351,7 +351,12 @@ def test_live_gui_keeps_status_during_manual_control_and_video_lifecycle(
 
 @pytest.mark.asyncio
 async def test_manual_stop_before_vehicle_connects_cancels_future_commands(runtime_factory, local_tls):
-    from rd_core.settings import ClientNetworkSettings, ControlSettings, CredentialSettings, DrivingSettings
+    from rd_core.settings import (
+        ClientNetworkSettings,
+        ControlSettings,
+        CredentialSettings,
+        DrivingSettings,
+    )
     from rd_core.wire import CONTROL_REVISION, Packet, Window, parse_control_route
     from rd_quic.client import registered_connection
 

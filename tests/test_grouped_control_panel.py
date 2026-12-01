@@ -1,7 +1,7 @@
 def test_input_feedback_groups_and_readable_chassis_codes(legacy_python):
     legacy_python("driving", """
         import time
-        from PyQt6.QtWidgets import QApplication
+        from PyQt6.QtWidgets import QApplication, QPushButton
         from rd_core.samples import ControlInput
         from rd_core.wire import VehicleStatus
         from rd_driving.factories import UIFactory
@@ -10,18 +10,21 @@ def test_input_feedback_groups_and_readable_chassis_codes(legacy_python):
         app = QApplication([])
         panel = ControlPanel()
         panel.resize(300, 600)
+        assert panel._command_state.get_value() == '未收到'
+        assert panel._command_delay.get_value() == '--'
         for theme in ('modern_glass', 'dark_tech'):
             panel.apply_theme(UIFactory.set_theme(theme))
             panel.show()
             app.processEvents()
-            assert [panel._layout.itemAt(i).widget()._title_text for i in range(4)] == [
-                '车辆反馈', '驾驶端输入', '指令确认', '系统连接']
+            assert [panel._layout.itemAt(i).widget()._title_text for i in range(3)] == [
+                '车辆反馈', '驾驶端输入', '系统连接']
             assert panel._scroll_area.widget() is panel._panel
-            assert not panel._vehicle_details.isVisible()
-            for code, label in ((1, 'D 前进（1）'), (2, 'N／停止（2）'),
-                                (3, 'R 倒退（3）'), (0, '未知（0）'), (99, '未知（99）')):
+            assert not any('更多数据' in child.text() for child in panel.findChildren(QPushButton))
+            for code, label in ((1, '前进挡'), (2, '空挡／停止'),
+                                (3, '倒挡'), (0, '未知'), (99, '未知')):
                 panel.set_vehicle_status(VehicleStatus(shift_level=code))
                 assert panel._vehicle_stats['shift_level'].get_value() == label
+                assert f'原始编码：{code}' in panel._vehicle_stats['shift_level'].toolTip()
             panel.set_vehicle_status(VehicleStatus(shift_level=None))
             assert panel._vehicle_stats['shift_level'].get_value() == '--'
         state = LocalInputState(True, ControlInput(-0.75, 0, -0.25,
@@ -31,19 +34,16 @@ def test_input_feedback_groups_and_readable_chassis_codes(legacy_python):
         assert {key: item.get_value() for key, item in panel._input_stats.items()} == {
             'throttle': '75', 'brake': '0', 'steering': '-25'}
         # Confirmed commands and local input can hold different samples.
-        panel.set_command_status(10, 0, 20, 35)
+        panel.set_command_status(35)
         assert panel._vehicle_card.isAncestorOf(panel._vehicle_stats['speed_mps'])
         assert panel._input_card.isAncestorOf(panel._input_stats['throttle'])
-        assert panel._confirmation_card.isAncestorOf(panel._confirmation_state)
-        assert panel._confirmation_card.isAncestorOf(panel._command_stats['elapsed'])
-        assert panel._vehicle_details.isAncestorOf(panel._command_stats['throttle'])
-        assert panel._vehicle_details.isAncestorOf(panel._measurement_note)
+        assert panel._input_card.isAncestorOf(panel._command_state)
+        assert panel._input_card.isAncestorOf(panel._command_delay)
         assert panel._input_stats['throttle'].get_value() == '75'
-        panel._vehicle_details_button.click()
-        assert panel._vehicle_details.isVisible()
         panel.set_local_input(None)
         assert all(item.get_value() == '--' for item in panel._input_stats.values())
-        assert panel._confirmation_state.get_value() == '接口已确认'
+        assert panel._command_state.get_value() == '收到'
+        assert panel._command_delay.get_value() == '35'
         panel.close()
     """)
 
@@ -69,24 +69,19 @@ def test_dashboard_sidebar_orders_metrics_connections_and_disclosures(legacy_pyt
             panel.apply_theme(UIFactory.set_theme(theme))
             panel.show()
             app.processEvents()
-            assert panel._vehicle_details.isHidden()
             assert not any('视频统计' in button.text() for button in panel.findChildren(QPushButton))
 
             vehicle = panel._vehicle_card
             stats = panel._vehicle_stats
-            speed, gear, steering = [
+            speed, gear, steering, autodrive = [
                 bounds(stats[key], vehicle)
-                for key in ('speed_mps', 'shift_level', 'steering_deg')
+                for key in ('speed_mps', 'shift_level', 'steering_deg', 'is_autodrive')
             ]
-            brake, autodrive = [
-                bounds(stats[key], vehicle) for key in ('p_status', 'is_autodrive')
-            ]
-            assert speed.right() < gear.left() and gear.right() < steering.left()
-            assert max(speed.bottom(), gear.bottom(), steering.bottom()) < min(
-                brake.top(), autodrive.top()
-            )
-            assert brake.right() < autodrive.left()
-            assert abs(brake.width() - autodrive.width()) <= 1
+            assert speed.right() < gear.left() < steering.left() < autodrive.left()
+            assert max(speed.top(), gear.top(), steering.top(), autodrive.top()) - min(
+                speed.top(), gear.top(), steering.top(), autodrive.top()
+            ) <= 1
+            assert set(stats) == {'speed_mps', 'shift_level', 'steering_deg', 'is_autodrive'}
 
             connections = panel.get_connection_items()
             expected = ('usb', 'quic', 'video', 'control', 'webrtc', 'signal')
@@ -107,9 +102,7 @@ def test_dashboard_sidebar_orders_metrics_connections_and_disclosures(legacy_pyt
             assert all(first.bottom() < second.top() for first, second in zip(rows, rows[1:]))
             assert all(viewport.rect().contains(row) for row in rows)
 
-            diagnosis = bounds(panel._vehicle_details_button, viewport)
-            assert rows[-1].bottom() < diagnosis.top()
-            assert viewport.rect().contains(diagnosis)
+            assert not any('更多数据' in button.text() for button in panel.findChildren(QPushButton))
 
         actions = bounds(panel._action_area, panel)
         scroll = panel._scroll_area.verticalScrollBar()
@@ -156,8 +149,7 @@ def test_buttons_share_interaction_colors_and_session_state(legacy_python):
             panel.show()
             panel.set_control_action(False)
             video, control, reconnect = (panel._action_buttons[key] for key in ("video", "control", "quic"))
-            disclosure = panel._vehicle_details_button
-            for button in (video, control, reconnect, disclosure):
+            for button in (video, control, reconnect):
                 QTest.mouseMove(panel, QPoint(0, 0))
                 assert fill(button) == theme.bg_tertiary
                 QTest.mouseMove(button, button.rect().center())
@@ -165,12 +157,9 @@ def test_buttons_share_interaction_colors_and_session_state(legacy_python):
                 QTest.mousePress(button, Qt.MouseButton.LeftButton)
                 assert fill(button) == theme.primary_dark
                 QTest.mouseRelease(button, Qt.MouseButton.LeftButton)
-                if button is disclosure:
-                    assert button.isChecked() and fill(button) == theme.primary_glow
-                else:
-                    assert not button.isChecked() and fill(button) == theme.button_hover
+                assert not button.isChecked() and fill(button) == theme.button_hover
                 QTest.mouseMove(panel, QPoint(0, 0))
-                assert fill(button) == (theme.primary if button is disclosure else theme.bg_tertiary)
+                assert fill(button) == theme.bg_tertiary
                 button.setDisabled(True)
                 QTest.mouseMove(button, button.rect().center())
                 assert fill(button) == theme.bg_primary
@@ -226,27 +215,30 @@ def test_input_ack_and_feedback_have_independent_original_deadlines(legacy_pytho
         old = ControlInput(0.1, 0, 0.2, time.monotonic() - 0.05, 1234)
         worker._execution(old, None, 60)
         assert window._command_deadline == old.sampled_at + 0.3
-        assert panel._command_stats['throttle'].get_value() == '10'
+        assert panel._command_state.get_value() == '收到'
+        assert panel._command_delay.get_value() == '60'
         assert panel._input_stats['throttle'].get_value() == '75'
         feedback()
         # Stopped/N and p_status false are valid, not mismatches with local R.
-        assert panel._vehicle_stats['shift_level'].get_value() == 'N／停止（2）'
+        assert panel._vehicle_stats['shift_level'].get_value() == '空挡／停止'
         assert panel._vehicle_note.text() == '反馈：实时，部分字段未知'
         window._command_deadline = time.monotonic() - 1
         window._expire_telemetry()
-        assert panel._confirmation_state.get_value() == '确认已过期'
+        assert panel._command_state.get_value() == '未收到'
+        assert panel._command_delay.get_value() == '--'
         assert panel._input_stats['throttle'].get_value() == '75'
         window.video_gate.invalidate()
         worker._execution(old, None, 60)
         assert window._command_deadline == old.sampled_at + 0.3
-        assert panel._confirmation_state.get_value() == '接口已确认'
+        assert panel._command_state.get_value() == '收到'
         assert panel._vehicle_stats['speed_mps'].get_value() == '0'
         window._on_quic_status_changed(False, '离线')
         assert panel._vehicle_stats['speed_mps'].get_value() == '--'
         assert panel._input_stats['throttle'].get_value() == '75'
         # Qt queuing never grants old input or ACKs a fresh lifetime.
         worker._execution(ControlInput(0.9, 0, 0, time.monotonic() - 1, 1234), None, 1)
-        assert panel._command_stats['throttle'].get_value() == '--'
+        assert panel._command_state.get_value() == '未收到'
+        assert panel._command_delay.get_value() == '--'
         window._bridge.local_input_changed.emit(state(age=1))
         assert panel._input_stats['throttle'].get_value() == '--'
         window._bridge.local_input_changed.emit(state(brake=1))

@@ -1,17 +1,19 @@
 import pytest
 
 
-def test_dashboard_can_switch_to_equal_camera_layout(legacy_python):
+def test_dashboard_driving_layout_and_menu(legacy_python):
     legacy_python(
         "driving",
         r"""
         import os
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
-        from PyQt6.QtWidgets import QApplication
+        from PyQt6.QtCore import QPoint
+        from PyQt6.QtWidgets import QApplication, QFrame
         from rd_core.settings import DrivingSettings, VideoSafetySettings
+        from rd_core.wire import VehicleStatus
         from rd_driving.main_window import MainWindow
         from rd_driving.ui.widgets.multi_video_widget import (
-            LAYOUT_FRONT_DOMINANT, LAYOUT_GRID,
+            LAYOUT_DRIVING, LAYOUT_FRONT_DOMINANT, LAYOUT_GRID,
         )
 
         app = QApplication([])
@@ -26,22 +28,71 @@ def test_dashboard_can_switch_to_equal_camera_layout(legacy_python):
         video = window._multi_video_widget
         left, right = video.get_display("left"), video.get_display("right")
         main = video.get_display("front")
-        original_side_height = left.height()
+        back = video.get_display("back")
         assert video._layout_mode == LAYOUT_FRONT_DOMINANT
-        assert window._layout_buttons[LAYOUT_FRONT_DOMINANT].isChecked()
+        assert window._layout_actions[LAYOUT_FRONT_DOMINANT].isChecked()
+        assert main.height() > 2 * left.height()
+        assert main.height() > 2 * right.height()
+        window._layout_actions[LAYOUT_DRIVING].trigger()
+        app.processEvents()
+        assert video._layout_mode == LAYOUT_DRIVING
+        assert window._layout_actions[LAYOUT_DRIVING].isChecked()
+        assert left.mapTo(video, QPoint()).x() < main.mapTo(video, QPoint()).x() < right.mapTo(video, QPoint()).x()
+        assert back.mapTo(video, QPoint()).y() > main.mapTo(video, QPoint()).y()
+        assert main.width() > left.width() and main.width() > right.width()
+        assert left.height() == right.height()
+        assert left.height() == main.height()
+        assert back.mapTo(video, QPoint()).x() == main.mapTo(video, QPoint()).x()
+        assert video.width() > 800
+        assert window._control_panel.isVisible()
+        assert window._control_panel._vehicle_card.isVisible()
+        assert window._control_panel._panel.isAncestorOf(window._control_panel._vehicle_card)
+        assert window._control_panel._vehicle_card.mapTo(window, QPoint()).x() > video.mapTo(window, QPoint()).x()
+        assert window._control_panel._action_area.isVisible()
+        assert window._details_action.isChecked()
+        assert window._details_action.text() == "隐藏详细状态"
+        assert not window._control_page.findChildren(QFrame, "drivingStatusBar")
+        assert window._menu_bar.isVisible()
+        assert [action.text() for action in window._menu_bar.actions()] == ["视图", "会话"]
+        assert window._menu_bar.styleSheet().find(window._theme.bg_secondary) >= 0
+        assert f"background: {window._theme.bg_secondary}" in window._menu_bar.styleSheet()
+        assert not hasattr(window, "_layout_buttons")
+        vehicle = window._control_panel._vehicle_card
+        stats = window._control_panel._vehicle_stats
+        assert stats["is_autodrive"]._label.text() == "驾驶使能"
+        assert "不表示正在自主驾驶" in stats["is_autodrive"].toolTip()
+        assert len({stats[key].mapTo(vehicle, QPoint()).y() for key in (
+                "speed_mps", "shift_level", "steering_deg", "is_autodrive"
+        )}) <= 2
+        assert window._control_panel._action_area.mapTo(window, QPoint()).y() < video.mapTo(window, QPoint()).y()
+        for button in (window._control_panel._action_buttons["video"],
+                       window._control_panel._action_buttons["control"]):
+            assert button.mapTo(window, QPoint()).x() + button.width() <= window.width()
 
-        window._layout_buttons[LAYOUT_GRID].click()
+        window._control_panel.set_vehicle_status(VehicleStatus(speed_mps=3.5))
+        assert "3.5" in window._control_panel._vehicle_stats["speed_mps"]._value.text()
+        window._control_panel.clear_vehicle_status("反馈已过期")
+        assert "过期" in window._control_panel._vehicle_note.text()
+
+        window._control_panel.set_connection_status("video", True, "传输中")
+        assert window._control_panel.get_connection_items()["video"]._status_label.text() == "传输中"
+        window._details_action.trigger()
+        app.processEvents()
+        assert not window._control_panel.isVisible()
+        window._details_action.trigger()
+        app.processEvents()
+        assert window._control_panel.isVisible()
+
+        window._layout_actions[LAYOUT_GRID].trigger()
         app.processEvents()
         assert video._layout_mode == LAYOUT_GRID
-        assert window._layout_buttons[LAYOUT_GRID].isChecked()
-        assert not window._layout_buttons[LAYOUT_FRONT_DOMINANT].isChecked()
-        assert left.height() > original_side_height
+        assert window._layout_actions[LAYOUT_GRID].isChecked()
         assert abs(left.height() - main.height()) <= 1
         assert abs(right.height() - main.height()) <= 1
         assert all(not video.get_display(name).visibleRegion().isEmpty()
                    for name in ("front", "back", "left", "right"))
 
-        window._layout_buttons[LAYOUT_FRONT_DOMINANT].click()
+        window._layout_actions[LAYOUT_FRONT_DOMINANT].trigger()
         app.processEvents()
         assert video._layout_mode == LAYOUT_FRONT_DOMINANT
         assert left.height() < main.height()
@@ -79,6 +130,8 @@ def test_dashboard_fits_four_cameras_and_key_metrics(legacy_python, theme):
         navbar = window._navbar
         panel = window._control_panel
         video = window._multi_video_widget
+        assert video._layout_mode == "front_dominant"
+        assert window._layout_actions["front_dominant"].isChecked()
         for width, height in ((1200, 750), (1920, 1080), (1200, 750)):
             window.resize(width, height)
             for name in ("front", "back", "left", "right"):
@@ -88,7 +141,7 @@ def test_dashboard_fits_four_cameras_and_key_metrics(legacy_python, theme):
             assert navbar._session_text.text() == "0"
             assert navbar._room_text.accessibleName() == room
             assert "…" in navbar._room_text.text()
-            assert not navbar._actions["退出会话"].visibleRegion().isEmpty()
+            assert not window._menu_bar.visibleRegion().isEmpty()
             main = video.get_display("right")
             auxiliaries = [video.get_display(name) for name in ("left", "back", "front")]
             assert all(main.height() > 2 * display.height() for display in auxiliaries)
@@ -110,10 +163,18 @@ def test_dashboard_fits_four_cameras_and_key_metrics(legacy_python, theme):
                 assert "60 FPS" in label.accessibleDescription()
             for item in (
                 panel._action_buttons["video"], panel._action_buttons["control"],
-                panel._gear, *panel._input_stats.values(),
-                panel._vehicle_stats["speed_mps"], panel._confirmation_state,
+                panel._vehicle_stats["speed_mps"],
             ):
                 assert not item.visibleRegion().isEmpty()
+            for item in (panel._gear, *panel._input_stats.values()):
+                assert not item.visibleRegion().isEmpty()
+            assert not panel._command_state.visibleRegion().isEmpty()
+            assert not panel._command_delay.visibleRegion().isEmpty()
+            window._details_action.trigger()
+            app.processEvents()
+            assert not panel.isVisible()
+            window._details_action.trigger()
+            app.processEvents()
         window.close()
         app.processEvents()
         """,
@@ -180,9 +241,9 @@ def test_dashboard_control_status_tracks_worker_and_clears_on_logout(legacy_pyth
                 assert navbar._target_text.accessibleName() == "vehicle-42"
                 button = window._control_panel._action_buttons["control"]
                 assert button.isEnabled() and button.text() == "停止控制"
-            assert navbar._control_status.text() == text
-            assert navbar._control_tone == tone
-            assert (window._theme.success in navbar._control_field.styleSheet()) == (tone == "active")
+            control = window._control_panel.get_connection_items()["control"]
+            assert control._status_label.text() == text
+            assert control.is_online() == (tone == "active")
             assert channel.is_online()
             assert channel._status_label.text() == STATUS_TEXT["registered"]
 
@@ -217,7 +278,7 @@ def test_dashboard_control_status_tracks_worker_and_clears_on_logout(legacy_pyth
             window.video_gate.observe(1, now, source, captured_at=now)
             window._update_primary_video_status()
             assert video._status_label.text() == expected
-            assert navbar._control_tone == "active" and channel.is_online()
+            assert control.is_online() and channel.is_online()
 
         signal.emit("retrying", STATUS_TEXT["retrying"])
         window._bridge.quic_status_changed.emit(False, STATUS_TEXT["disconnected"])
@@ -231,11 +292,11 @@ def test_dashboard_control_status_tracks_worker_and_clears_on_logout(legacy_pyth
         login = window._login_page
         login._room_input.setText("saved-room")
         login._show_error("旧提示")
-        navbar._actions["退出会话"].click()
+        window._logout_action.trigger()
         assert worker.stop_requested
-        assert navbar._control_status.text() == "正在退出会话"
+        assert control._status_label.text() == "正在退出会话"
         signal.emit("active", STATUS_TEXT["active"])
-        assert navbar._control_status.text() == "正在退出会话"
+        assert control._status_label.text() == "正在退出会话"
         worker.running = False
         window._finish_shutdown()
         assert window._stacked_widget.currentWidget() is login

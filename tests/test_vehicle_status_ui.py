@@ -1,4 +1,4 @@
-def test_chassis_display_units_unknown_fields_and_details(legacy_python):
+def test_chassis_display_units_and_unknown_fields(legacy_python):
     legacy_python("driving", """
         import time
         from types import SimpleNamespace
@@ -10,9 +10,6 @@ def test_chassis_display_units_unknown_fields_and_details(legacy_python):
         from rd_driving.ui.widgets.control_panel import ControlPanel
         app = QApplication([])
         panel = ControlPanel()
-        assert panel._vehicle_details.isHidden()
-        panel._vehicle_details_button.click()
-        assert not panel._vehicle_details.isHidden()
         # A source m/s value must survive ROS mapping, wire encoding and display unchanged.
         stamp_ns = time.time_ns()
         message = SimpleNamespace(header=SimpleNamespace(stamp=SimpleNamespace(
@@ -25,16 +22,15 @@ def test_chassis_display_units_unknown_fields_and_details(legacy_python):
         packet = Packet(1234, uuid4(), 0, sample.source_time_ms, sample.status)
         panel.set_vehicle_status(Packet.decode(packet.encode()).payload)
         values = {key: item.get_value() for key, item in panel._vehicle_stats.items()}
-        assert values == {'speed_mps': '3.5', 'steering_deg': '-15', 'shift_level': '未知（255）',
-                          'is_autodrive': '未使能', 'p_status': '已触发',
-                          'left_wheel_mps': '--', 'right_wheel_mps': '4.5', 'drive_mode': '7'}
-        for key in ('speed_mps', 'left_wheel_mps', 'right_wheel_mps'):
+        assert values == {'speed_mps': '3.5', 'steering_deg': '-15', 'shift_level': '未知',
+                          'is_autodrive': '未使能'}
+        assert '原始编码：255' in panel._vehicle_stats['shift_level'].toolTip()
+        for key in ('speed_mps',):
             assert panel._vehicle_stats[key]._unit_text == 'm/s'
         assert panel._vehicle_stats['steering_deg']._unit_text == '°'
-        assert '部分字段未知' in panel._vehicle_note.text()
+        assert panel._vehicle_note.text() == '反馈：实时'
         panel.set_vehicle_status(VehicleStatus(speed_mps=0, p_status=False))
         assert panel._vehicle_stats['speed_mps'].get_value() == '0'
-        assert panel._vehicle_stats['p_status'].get_value() == '未触发'
         panel.clear_vehicle_status('反馈已过期')
         assert all(item.get_value() == '--' for item in panel._vehicle_stats.values())
         assert '过期' in panel._vehicle_note.text()
