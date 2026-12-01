@@ -69,8 +69,8 @@ def test_dashboard_sidebar_orders_metrics_connections_and_disclosures(legacy_pyt
             panel.apply_theme(UIFactory.set_theme(theme))
             panel.show()
             app.processEvents()
-            assert panel._camera_details.isHidden()
             assert panel._vehicle_details.isHidden()
+            assert not any('视频统计' in button.text() for button in panel.findChildren(QPushButton))
 
             vehicle = panel._vehicle_card
             stats = panel._vehicle_stats
@@ -108,16 +108,9 @@ def test_dashboard_sidebar_orders_metrics_connections_and_disclosures(legacy_pyt
             assert all(viewport.rect().contains(row) for row in rows)
 
             diagnosis = bounds(panel._vehicle_details_button, viewport)
-            video_stats = bounds(panel._camera_details_button, viewport)
-            assert rows[-1].bottom() < diagnosis.top() == video_stats.top()
-            assert diagnosis.right() < video_stats.left()
+            assert rows[-1].bottom() < diagnosis.top()
             assert viewport.rect().contains(diagnosis)
-            assert viewport.rect().contains(video_stats)
 
-        panel.set_camera_grid('front', 24, 1280, 720, 45)
-        panel.set_camera_grid('back', 0, 0, 0)
-        panel._camera_details_button.click()
-        assert panel._camera_details.isVisible()
         actions = bounds(panel._action_area, panel)
         scroll = panel._scroll_area.verticalScrollBar()
         scroll.setValue(scroll.maximum())
@@ -137,11 +130,6 @@ def test_dashboard_sidebar_orders_metrics_connections_and_disclosures(legacy_pyt
         assert control.hasFocus()
         QTest.keyClick(control, Qt.Key.Key_Space)
         assert clicks == ['video', 'control']
-        assert [card._title_text for card in panel.camera_cards.values()] == ['前视', '后视', '左视', '右视']
-        assert [item.get_value() for item in panel.camera_data['front'].values()] == ['24', '1280×720', '45']
-        assert all(item.get_value() == '--' for item in panel.camera_data['back'].values())
-        panel._camera_details_button.click()
-        assert panel._camera_details.isHidden()
         panel.close()
     """)
 

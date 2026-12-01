@@ -459,8 +459,7 @@ class MainWindow(QMainWindow):
             fps = display.get_fps()
             w, h = display.get_resolution()
             latency_ms = display.get_latency_ms()
-            self._multi_video_widget.set_camera_stats(key, fps, latency_ms)
-            self._control_panel.set_camera_grid(key, fps, w, h, latency_ms)
+            self._multi_video_widget.set_camera_stats(key, fps, w, h, latency_ms)
 
         if self._webrtc_connected:
             self._update_primary_video_status()

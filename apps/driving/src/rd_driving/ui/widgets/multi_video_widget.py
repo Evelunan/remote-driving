@@ -28,6 +28,7 @@ DEFAULT_LABELS = {
     "right": "右视",
 }
 _EMPTY_CAMERA_METRICS = "-- FPS   延迟 -- ms"
+_EMPTY_CAMERA_RESOLUTION = "分辨率 --×--"
 
 
 class _FrameWakeup(QObject):
@@ -74,6 +75,7 @@ class MultiVideoWidget(QWidget):
         self._displays: dict[str, VideoDisplay] = {}
         self._cells: dict[str, QFrame] = {}
         self._metrics: dict[str, QLabel] = {}
+        self._resolutions: dict[str, QLabel] = {}
         for cam in CAMERA_NAMES:
             is_primary = cam == primary_view
             display = VideoDisplay(
@@ -87,9 +89,16 @@ class MultiVideoWidget(QWidget):
             metrics.setToolTip(
                 "帧率按实际绘制统计。延迟估算当前显示帧距车辆端读取该帧的时间。"
             )
+            resolution = QLabel(
+                _EMPTY_CAMERA_RESOLUTION, objectName="cameraResolution"
+            )
+            resolution.setToolTip("当前画面分辨率（宽×高）。")
             self._displays[cam] = display
             self._metrics[cam] = metrics
-            self._cells[cam] = self._wrap_in_frame(display, metrics, is_primary)
+            self._resolutions[cam] = resolution
+            self._cells[cam] = self._wrap_in_frame(
+                display, metrics, resolution, is_primary
+            )
         self._apply_layout(LAYOUT_FRONT_DOMINANT)
 
     # ------------------------------------------------------------------ #
@@ -98,7 +107,7 @@ class MultiVideoWidget(QWidget):
 
     @staticmethod
     def _wrap_in_frame(
-        display: VideoDisplay, metrics: QLabel, is_primary: bool
+        display: VideoDisplay, metrics: QLabel, resolution: QLabel, is_primary: bool
     ) -> QFrame:
         frame = QFrame()
         frame.setObjectName("cameraTile")
@@ -108,18 +117,22 @@ class MultiVideoWidget(QWidget):
         layout.setContentsMargins(1, 1, 1, 1)
         layout.setSpacing(0)
 
-        header = QHBoxLayout()
+        header = QVBoxLayout()
         header.setContentsMargins(10, 4, 10, 4)
-        header.setSpacing(8)
+        header.setSpacing(0)
+        title_row = QHBoxLayout()
+        title_row.setSpacing(8)
         title = QLabel(display.accessibleName())
         title.setObjectName("cameraTitle")
-        header.addWidget(title)
+        title_row.addWidget(title)
         if is_primary:
             marker = QLabel("主画面")
             marker.setObjectName("primaryCameraMarker")
-            header.addWidget(marker)
-        header.addStretch()
-        header.addWidget(metrics)
+            title_row.addWidget(marker)
+        title_row.addStretch()
+        title_row.addWidget(resolution)
+        header.addLayout(title_row)
+        header.addWidget(metrics, alignment=Qt.AlignmentFlag.AlignRight)
         layout.addLayout(header)
         layout.addWidget(display)
         return frame
@@ -204,10 +217,20 @@ class MultiVideoWidget(QWidget):
                     self._video_gate.invalidate("picture_unavailable")
                 message = "接收画面已过期" if state == "stale" else "等待视频流..."
                 self._displays[cam].show_message(message)
-                self.set_camera_stats(cam, 0, None)
+                self.set_camera_stats(cam, 0, 0, 0, None)
             self._availability[cam] = state
 
-    def set_camera_stats(self, key: str, fps: int, latency_ms: int | None) -> None:
+    def set_camera_stats(
+        self, key: str, fps: int, width: int, height: int, latency_ms: int | None
+    ) -> None:
+        resolution = (
+            f"分辨率 {width}×{height}"
+            if width > 0 and height > 0
+            else _EMPTY_CAMERA_RESOLUTION
+        )
+        resolution_label = self._resolutions[key]
+        if resolution_label.text() != resolution:
+            resolution_label.setText(resolution)
         latency = "--" if latency_ms is None else str(latency_ms)
         text = f"{fps or '--'} FPS   延迟 {latency} ms"
         label = self._metrics[key]
@@ -231,7 +254,7 @@ class MultiVideoWidget(QWidget):
                 font-weight: 600;
             }}
             QLabel#primaryCameraMarker {{ color: {theme.primary}; }}
-            QLabel#cameraMetrics {{
+            QLabel#cameraMetrics, QLabel#cameraResolution {{
                 background: transparent;
                 color: {theme.text_secondary};
                 font-size: 12px;
@@ -246,7 +269,7 @@ class MultiVideoWidget(QWidget):
             self._video_gate.invalidate(reason)
         for cam, display in self._displays.items():
             display.show_message(message)
-            self.set_camera_stats(cam, 0, None)
+            self.set_camera_stats(cam, 0, 0, 0, None)
 
     def showEvent(self, event):
         super().showEvent(event)

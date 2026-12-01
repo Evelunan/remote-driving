@@ -9,7 +9,7 @@ def test_dashboard_fits_four_cameras_and_key_metrics(legacy_python, theme):
         import os
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
         from PyQt6.QtCore import QPoint
-        from PyQt6.QtWidgets import QApplication
+        from PyQt6.QtWidgets import QApplication, QLabel
         from rd_core.settings import DrivingSettings, UISettings, VideoSafetySettings
         from rd_driving.main_window import MainWindow
 
@@ -31,6 +31,8 @@ def test_dashboard_fits_four_cameras_and_key_metrics(legacy_python, theme):
         video = window._multi_video_widget
         for width, height in ((1200, 750), (1920, 1080), (1200, 750)):
             window.resize(width, height)
+            for name in ("front", "back", "left", "right"):
+                video.set_camera_stats(name, 60, 1920, 1080, 999)
             app.processEvents()
             assert (window.width(), window.height()) == (width, height)
             assert navbar._session_text.text() == "0"
@@ -44,6 +46,12 @@ def test_dashboard_fits_four_cameras_and_key_metrics(legacy_python, theme):
                 display.mapTo(video, QPoint()).x() for display in auxiliaries
             )
             assert all(not display.visibleRegion().isEmpty() for display in [main, *auxiliaries])
+            for name in ("front", "back", "left", "right"):
+                tile = video.get_display(name).parentWidget()
+                for label_name in ("cameraResolution", "cameraMetrics"):
+                    label = tile.findChild(QLabel, label_name)
+                    assert label is not None and tile.rect().contains(label.geometry())
+                    assert not label.visibleRegion().isEmpty()
             for item in (
                 panel._action_buttons["video"], panel._action_buttons["control"],
                 panel._gear, *panel._input_stats.values(),
@@ -191,8 +199,14 @@ def test_dashboard_camera_stats_follow_each_painted_view_and_clear_on_loss(legac
             view: display.parentWidget().findChild(QLabel, "cameraMetrics")
             for view, display in displays.items()
         }
+        resolutions = {
+            view: display.parentWidget().findChild(QLabel, "cameraResolution")
+            for view, display in displays.items()
+        }
         assert all(label is not None and not label.visibleRegion().isEmpty()
                    for label in metrics.values())
+        assert all(label is not None and not label.visibleRegion().isEmpty()
+                   for label in resolutions.values())
 
         def text(view):
             return metrics[view].text().split()
@@ -200,6 +214,7 @@ def test_dashboard_camera_stats_follow_each_painted_view_and_clear_on_loss(legac
         unavailable = "-- FPS 延迟 -- ms".split()
         window._update_camera_info()
         assert all(text(view) == unavailable for view in displays)
+        assert all(label.text() == "分辨率 --×--" for label in resolutions.values())
 
         frame = np.zeros((180, 320, 3), dtype=np.uint8)
         now = time.monotonic()
@@ -215,6 +230,7 @@ def test_dashboard_camera_stats_follow_each_painted_view_and_clear_on_loss(legac
             for view, (fps, _) in measurements.items():
                 displays[view]._fps = fps
             window._update_camera_info()
+            assert all(label.text() == "分辨率 320×180" for label in resolutions.values())
             assert text("front") == "24 FPS 延迟 83 ms".split()
             assert text("left") == "18 FPS 延迟 154 ms".split()
             assert text("right") == "16 FPS 延迟 -- ms".split()
@@ -224,9 +240,12 @@ def test_dashboard_camera_stats_follow_each_painted_view_and_clear_on_loss(legac
             window.fb.put("front", frame, received_at=previous)
             video.check_expiry()
             assert text("front") == unavailable
+            assert resolutions["front"].text() == "分辨率 --×--"
             assert text("left") == "18 FPS 延迟 154 ms".split()
+            assert resolutions["left"].text() == "分辨率 320×180"
             video.show_message_all("等待视频流...")
             assert all(text(view) == unavailable for view in displays)
+            assert all(label.text() == "分辨率 --×--" for label in resolutions.values())
 
         window.close()
         app.processEvents()

@@ -18,7 +18,6 @@ from rd_core.wire import VehicleStatus
 from rd_driving.interfaces.ui import IConnectionItem, ITheme
 
 from ..components import ConnectionItem, DataCard, StatItem
-from .multi_video_widget import CAMERA_NAMES, DEFAULT_LABELS
 
 
 class _SessionButton(QPushButton):
@@ -29,7 +28,7 @@ class _SessionButton(QPushButton):
 
 
 class ControlPanel(QFrame):
-    """将关键状态置于上方，将低频查看的统计与诊断放入折叠区域。"""
+    """将关键状态置于上方，将低频查看的诊断放入折叠区域。"""
 
     video_toggle_requested = pyqtSignal()
     control_toggle_requested = pyqtSignal()
@@ -156,30 +155,8 @@ class ControlPanel(QFrame):
 
     def _setup_diagnostics(self):
         self._setup_vehicle_diagnostics()
-        self._setup_camera_statistics()
-
-        actions = QHBoxLayout()
-        actions.setSpacing(6)
-        actions.addWidget(self._vehicle_details_button, 1)
-        actions.addWidget(self._camera_details_button, 1)
-        self._layout.addLayout(actions)
+        self._layout.addWidget(self._vehicle_details_button)
         self._layout.addWidget(self._vehicle_details)
-        self._layout.addWidget(self._camera_details)
-
-    def _setup_camera_statistics(self):
-        self.CAMERA_NAMES = CAMERA_NAMES
-        self._camera_details = QWidget()
-        details = QVBoxLayout(self._camera_details)
-        details.setContentsMargins(0, 0, 0, 0)
-        details.setSpacing(6)
-        self._camera_details_button = self._disclosure("视频统计", self._camera_details)
-        self.camera_cards: dict[str, DataCard] = {}
-        self.camera_data: dict[str, dict[str, StatItem]] = {}
-        for cam in self.CAMERA_NAMES:
-            card, data = self._add_camera_card(cam)
-            self.camera_cards[cam] = card
-            self.camera_data[cam] = data
-            details.addWidget(card)
 
     def _setup_local_input(self):
         self._input_card = self._section("驾驶端输入")
@@ -300,24 +277,6 @@ class ControlPanel(QFrame):
             item.set_value(None)
         self._vehicle_note.setText(reason)
 
-    def _add_camera_card(self, key):
-        camera_card = self._section(DEFAULT_LABELS[key])
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(8)
-
-        data: dict[str, StatItem] = {
-            "fps": StatItem("帧率", "FPS"),
-            "resolution": StatItem("分辨率", ""),
-            "latency": StatItem("画面年龄", "ms"),
-        }
-        grid.addWidget(data["fps"], 0, 0)
-        grid.addWidget(data["resolution"], 0, 1)
-        grid.addWidget(data["latency"], 0, 2)
-        data["latency"].setToolTip("当前已绘制帧距车端采集的估算时间，两端通过 WebRTC 校时。")
-        camera_card.add_layout(grid)
-
-        return camera_card, data
-
     def set_measured_status(self, linear_mps, angular_radps):
         self._measurement_note.setText(
             f"实测线速度：{linear_mps:.2f} m/s\n实测角速度：{angular_radps:.2f} rad/s\n停车反馈：尚未接入"
@@ -363,21 +322,13 @@ class ControlPanel(QFrame):
         ):
             label.setStyleSheet(f"color: {theme.text_secondary}; font-size: 12px;")
 
-        for button in (self._vehicle_details_button, self._camera_details_button):
-            button.setStyleSheet(
-                theme.get_button_style(compact=True, emphasized=False)
-                + "QPushButton { text-align: left; padding-left: 10px; }"
-            )
+        self._vehicle_details_button.setStyleSheet(
+            theme.get_button_style(compact=True, emphasized=False)
+            + "QPushButton { text-align: left; padding-left: 10px; }"
+        )
         self._confirmation_state.apply_theme(theme, value_size=16)
         for item in self._command_stats.values():
             item.apply_theme(theme, value_size=16)
-
-        for card in self.camera_cards.values():
-            card.apply_theme(theme)
-
-        for data in self.camera_data.values():
-            for item in data.values():
-                item.apply_theme(theme, value_size=15)
 
     def get_connection_items(self) -> dict[str, IConnectionItem]:
         return self._connections
@@ -460,10 +411,3 @@ class ControlPanel(QFrame):
         self._confirmation_state.set_value(reason)
         for item in self._command_stats.values():
             item.set_value("--")
-
-    def set_camera_grid(self, key, fps, w, h, latency_ms=None):
-        data = self.camera_data[key]
-        has_frame = w > 0 and h > 0
-        data["fps"].set_value(fps if has_frame and fps else None)
-        data["resolution"].set_value(f"{w}×{h}" if has_frame else None)
-        data["latency"].set_value(latency_ms if has_frame else None)
