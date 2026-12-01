@@ -4,45 +4,201 @@ import pytest
 from rd_webrtc import video_timing as timing
 
 
-def test_clock_matches_each_views_rebased_pts_through_wrap_and_probe_loss(monkeypatch):
-    now = 100.04
-    monkeypatch.setattr(
-        timing,
-        "time",
-        SimpleNamespace(monotonic=lambda: now, monotonic_ns=lambda: round(now * 1e9)),
-    )
-    clock = timing.ReceiverTiming()
-    sent = round(100.0 * 1e9)
-    clock.pending = sent
-    clock.next_probe = 101
-    clock.channel = SimpleNamespace(
+class Clock:
+    def __init__(self, now):
+        self.now = now
+
+    def monotonic(self):
+        return self.now
+
+    def monotonic_ns(self):
+        return round(self.now * 1e9)
+
+
+def receiver(name, origin):
+    item = SimpleNamespace(track=SimpleNamespace(id=name))
+    item._RTCRtpReceiver__timestamp_mapper = SimpleNamespace(_origin=origin)
+    return item
+
+
+def reply(clock, timer, *, sent, remote_received, remote_sent, anchors=()):
+    timer.pending = round(sent * 1e9)
+    message = timing.REPLY.pack(
+        timer.pending,
+        round(remote_received * 1e9),
+        round(remote_sent * 1e9),
+    ) + b"".join(timing.ANCHOR.pack(*anchor) for anchor in anchors)
+    timer._reply(message)
+
+
+def test_four_timestamp_clock_matches_rebased_pts_through_wrap(monkeypatch):
+    clock = Clock(100.04)
+    monkeypatch.setattr(timing, "time", clock)
+    timer = timing.ReceiverTiming()
+    timer.channel = SimpleNamespace(
         readyState="open", bufferedAmount=0, send=lambda _: None
     )
-    message = (
-        timing.PROBE.pack(sent)
-        + timing.ANCHOR.pack(0, 900)
-        + timing.ANCHOR.pack(1, 40_000)
+    timer.next_probe = 101
+    reply(
+        clock,
+        timer,
+        sent=100.0,
+        remote_received=500.010,
+        remote_sent=500.012,
+        anchors=((0, 900), (1, 40_000)),
     )
-    clock._reply(message)
-
-    def capture(name, origin, pts):
-        receiver = SimpleNamespace(track=SimpleNamespace(id=name))
-        receiver._RTCRtpReceiver__timestamp_mapper = SimpleNamespace(_origin=origin)
-        return clock.capture_time(receiver, pts)
 
     # Both tracks lost their first frame. Only front has wrapped since.
-    assert capture("front", -10_000, 1_900) == pytest.approx(99.92)
-    assert capture("back", 10_000, 12_000) == pytest.approx(99.82)
-    assert capture("left", 0, 0) is None
-    assert clock.capture_time(
-        SimpleNamespace(track=SimpleNamespace(id="back"),
-                         _RTCRtpReceiver__timestamp_mapper=SimpleNamespace(_origin=10_000)),
-        12_000, conservative=True,
-    ) == pytest.approx(99.80)
-    clock.pending = round(99.8 * 1e9)
-    clock._reply(timing.PROBE.pack(clock.pending) + timing.ANCHOR.pack(1, 40_000))
-    assert capture("back", 10_000, 12_000) is None
-    now += 6
-    assert capture("back", 10_000, 12_000) is None
-    clock._reply(message)  # delayed reply to the old probe cannot restore timing
-    assert capture("back", 10_000, 12_000) is None
+    front = timer.capture_estimate(receiver("front", -10_000), 1_900)
+    back = timer.capture_estimate(receiver("back", 10_000), 12_000)
+    assert front.estimated_at == pytest.approx(99.921)
+    assert back.estimated_at == pytest.approx(99.821)
+    assert front.uncertainty_s == pytest.approx(0.019)
+    assert timer.capture_estimate(receiver("left", 0), 0) is None
+    assert timer.capture_time(
+        receiver("back", 10_000), 12_000, conservative=True
+    ) == pytest.approx(99.802)
+
+
+def test_high_rtt_and_delayed_replies_cannot_replace_a_good_model(monkeypatch):
+    clock = Clock(20.010)
+    monkeypatch.setattr(timing, "time", clock)
+    timer = timing.ReceiverTiming()
+    timer.channel = SimpleNamespace(
+        readyState="open", bufferedAmount=0, send=lambda _: None
+    )
+    timer.next_probe = 100
+    reply(
+        clock,
+        timer,
+        sent=20.0,
+        remote_received=120.005,
+        remote_sent=120.005,
+        anchors=((0, 90_000),),
+    )
+    original = timer.model
+
+    clock.now = 20.25
+    reply(
+        clock,
+        timer,
+        sent=20.1,
+        remote_received=120.11,
+        remote_sent=120.11,
+        anchors=((0, 99_000),),
+    )
+    assert timer.model is original
+    assert timer.anchors["front"] == (90_000, 120.005)
+
+    clock.now += timing.SYNC_TTL + 0.01
+    assert timer.capture_estimate(receiver("front", 0), 0) is None
+    timer._reply(
+        timing.REPLY.pack(round(20.1e9), round(120.11e9), round(120.11e9))
+    )
+    assert timer.capture_estimate(receiver("front", 0), 0) is None
+
+
+def test_low_rtt_window_fits_clock_drift_and_rejects_queueing(monkeypatch):
+    clock = Clock(0)
+    monkeypatch.setattr(timing, "time", clock)
+    timer = timing.ReceiverTiming()
+    timer.channel = SimpleNamespace(
+        readyState="open", bufferedAmount=0, send=lambda _: None
+    )
+    timer.next_probe = 10_000
+    slope, offset = 1.0001, -900.0
+
+    for remote in (1000.0, 1001.0, 1002.0):
+        local = slope * remote + offset
+        clock.now = local + 0.005
+        reply(
+            clock,
+            timer,
+            sent=local - 0.005,
+            remote_received=remote,
+            remote_sent=remote,
+            anchors=((0, 1_000_000),),
+        )
+
+    # This sample spent much longer in the reverse path. Its midpoint is biased,
+    # so it must not influence the low-RTT fit.
+    remote = 1002.5
+    local = slope * remote + offset
+    clock.now = local + 0.080
+    reply(
+        clock,
+        timer,
+        sent=local - 0.001,
+        remote_received=remote,
+        remote_sent=remote,
+        anchors=((0, 1_045_000),),
+    )
+
+    remote = 1003.0
+    local = slope * remote + offset
+    clock.now = local + 0.005
+    reply(
+        clock,
+        timer,
+        sent=local - 0.005,
+        remote_received=remote,
+        remote_sent=remote,
+        anchors=((0, 1_090_000),),
+    )
+    assert timer.model.slope == pytest.approx(slope, abs=1e-8)
+    assert (timer.model.slope - 1) * 1e6 == pytest.approx(100, abs=0.01)
+    assert timer.model.minimum_rtt_s == pytest.approx(0.010)
+
+    # The latest RTP anchor is at remote=1003.0. This frame was captured 100 ms
+    # earlier, and its known local truth remains inside the reported interval.
+    estimate = timer.capture_estimate(receiver("front", 0), 1_081_000)
+    truth = slope * 1002.9 + offset
+    assert estimate.estimated_at == pytest.approx(truth, abs=1e-7)
+    assert estimate.earliest_at <= truth <= estimate.latest_at
+    assert estimate.drift_ppm == pytest.approx(100, abs=0.01)
+
+
+def test_path_asymmetry_is_reported_as_uncertainty(monkeypatch):
+    clock = Clock(100.039)
+    monkeypatch.setattr(timing, "time", clock)
+    timer = timing.ReceiverTiming()
+    timer.channel = SimpleNamespace(
+        readyState="open", bufferedAmount=0, send=lambda _: None
+    )
+    timer.next_probe = 200
+    # Remote clock is local+400 s. Forward delay is 1 ms and reverse delay 39 ms.
+    reply(
+        clock,
+        timer,
+        sent=99.999,
+        remote_received=500.0,
+        remote_sent=500.0,
+        anchors=((0, 90_000),),
+    )
+    estimate = timer.capture_estimate(receiver("front", 0), 90_000)
+    assert estimate.estimated_at == pytest.approx(100.019)
+    assert estimate.uncertainty_s == pytest.approx(0.020)
+    assert estimate.earliest_at <= 100.0 <= estimate.latest_at
+
+
+def test_probe_bootstrap_timeout_and_malformed_reply(monkeypatch):
+    clock = Clock(10.0)
+    monkeypatch.setattr(timing, "time", clock)
+    sent = []
+    timer = timing.ReceiverTiming()
+    channel = SimpleNamespace(
+        label=timing.CHANNEL,
+        readyState="open",
+        bufferedAmount=0,
+        send=sent.append,
+        on=lambda *_: None,
+    )
+    timer.attach(channel)
+    assert timer.capture_estimate(receiver("front", 0), 0) is None
+    assert len(sent) == 1 and timer.pending == round(10e9)
+    timer._reply(b"bad")
+    assert timer.pending == round(10e9)
+
+    clock.now += timing.PROBE_TIMEOUT_S + 0.01
+    timer.capture_estimate(receiver("front", 0), 0)
+    assert len(sent) == 2 and timer.pending == round(clock.now * 1e9)

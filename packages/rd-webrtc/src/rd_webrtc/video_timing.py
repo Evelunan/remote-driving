@@ -1,16 +1,68 @@
-"""Capture clock correlation for each RTP stream in one peer connection."""
+"""Correlate capture and display clocks without synchronized wall clocks."""
 
+from __future__ import annotations
+
+import math
 import struct
 import time
+from collections import deque
+from dataclasses import dataclass
+from statistics import median
 
-CHANNEL = "rd-video-clock-v1"
+CHANNEL = "rd-video-clock-v2"
 VIEWS = ("front", "back", "left", "right")
 RATE = 90_000
 MASK = (1 << 32) - 1
+
+# The request carries the receiver's monotonic send time. The reply echoes it,
+# adds the publisher's receive / send times, then appends per-view RTP anchors.
 PROBE = struct.Struct("!Q")
-ANCHOR = struct.Struct("!BI")  # view index, RTP clock at the instant of reply
+REPLY = struct.Struct("!QQQ")
+ANCHOR = struct.Struct("!BI")
+
 SYNC_TTL = 5.0
+PROBE_TIMEOUT_S = 1.0
+BOOTSTRAP_INTERVAL_S = 0.2
+STEADY_INTERVAL_S = 1.0
 MAX_PROBE_ERROR_S = 0.050
+MAX_SAMPLES = 32
+MIN_DRIFT_SPAN_S = 2.0
+MAX_DRIFT = 0.001  # Reject fits beyond +/-1000 ppm as a broken sample set.
+RTT_FLOOR_S = 0.001
+RTT_FILTER_FLOOR_S = 0.002
+
+
+@dataclass(frozen=True)
+class CaptureEstimate:
+    """One capture instant expressed in the receiver's monotonic clock."""
+
+    estimated_at: float
+    earliest_at: float
+    latest_at: float
+    uncertainty_s: float
+    sync_age_s: float
+    minimum_rtt_s: float
+    drift_ppm: float
+
+
+@dataclass(frozen=True)
+class _ClockSample:
+    remote_midpoint: float
+    local_midpoint: float
+    corrected_rtt: float
+    received_at: float
+
+
+@dataclass(frozen=True)
+class _ClockModel:
+    slope: float
+    intercept: float
+    uncertainty_s: float
+    minimum_rtt_s: float
+    updated_at: float
+
+    def local_time(self, remote_time: float) -> float:
+        return self.slope * remote_time + self.intercept
 
 
 class PublisherTiming:
@@ -24,10 +76,14 @@ class PublisherTiming:
                 return
             if channel.readyState != "open" or channel.bufferedAmount:
                 return
-            now = time.monotonic()
-            message = bytearray(probe)
+            received_ns = time.monotonic_ns()
+            sent_ns = time.monotonic_ns()
+            sent = sent_ns / 1e9
+            message = bytearray(
+                REPLY.pack(PROBE.unpack(probe)[0], received_ns, sent_ns)
+            )
             for view, (rtp, captured_at) in self.origins.items():
-                ticks = rtp + round((now - captured_at) * RATE)
+                ticks = rtp + round((sent - captured_at) * RATE)
                 message.extend(ANCHOR.pack(view, ticks & MASK))
             channel.send(bytes(message))
 
@@ -63,10 +119,16 @@ class ReceiverTiming:
     def __init__(self):
         self.channel = None
         self.pending = None
-        self.next_probe = 0
-        self.probe_error_s = 0.0
-        self.sample_at = 0
+        self.next_probe = 0.0
+        self.samples = deque(maxlen=MAX_SAMPLES)
+        self.model: _ClockModel | None = None
         self.anchors = {}
+        self.anchor_received_at = 0.0
+
+    @property
+    def probe_error_s(self):
+        """Compatibility accessor for callers that need a conservative bound."""
+        return self.model.uncertainty_s if self.model is not None else 0.0
 
     def attach(self, channel):
         if channel.label != CHANNEL or self.channel is not None:
@@ -77,53 +139,166 @@ class ReceiverTiming:
     def _reply(self, message):
         if not isinstance(message, bytes) or self.pending is None:
             return
-        size = len(message) - PROBE.size
+        size = len(message) - REPLY.size
         if not 0 <= size <= len(VIEWS) * ANCHOR.size or size % ANCHOR.size:
             return
-        if PROBE.unpack_from(message)[0] != self.pending:
+        echoed, remote_received_ns, remote_sent_ns = REPLY.unpack_from(message)
+        if echoed != self.pending:
             return
-        now = time.monotonic()
-        sent = self.pending / 1e9
+
+        local_received_ns = time.monotonic_ns()
+        local_sent_ns = self.pending
         self.pending = None
-        # The midpoint estimates the instant of the remote reply. Its error
-        # due to path asymmetry can be up to half the probe's round trip.
-        self.probe_error_s = (now - sent) / 2
-        if not 0 <= self.probe_error_s <= MAX_PROBE_ERROR_S:
-            self.anchors.clear()
+        if remote_sent_ns < remote_received_ns or local_received_ns < local_sent_ns:
             return
-        self.sample_at = (sent + now) / 2
+
+        local_elapsed = (local_received_ns - local_sent_ns) / 1e9
+        remote_elapsed = (remote_sent_ns - remote_received_ns) / 1e9
+        corrected_rtt = local_elapsed - remote_elapsed
+        if not math.isfinite(corrected_rtt) or corrected_rtt < 0:
+            return
+        if corrected_rtt / 2 > MAX_PROBE_ERROR_S:
+            return
+
+        # Standard four-timestamp correlation maps the two processing-interval
+        # midpoints. A later affine fit accounts for monotonic-clock drift.
+        sample = _ClockSample(
+            remote_midpoint=(remote_received_ns + remote_sent_ns) / 2e9,
+            local_midpoint=(local_sent_ns + local_received_ns) / 2e9,
+            corrected_rtt=corrected_rtt,
+            received_at=local_received_ns / 1e9,
+        )
+        self.samples.append(sample)
+        self._fit_model()
+        self.anchor_received_at = sample.received_at
+        remote_sent = remote_sent_ns / 1e9
         self.anchors = {
-            VIEWS[index]: ticks
-            for index, ticks in ANCHOR.iter_unpack(message[PROBE.size :])
+            VIEWS[index]: (ticks, remote_sent)
+            for index, ticks in ANCHOR.iter_unpack(message[REPLY.size :])
             if index < len(VIEWS)
         }
 
-    def capture_time(self, receiver, pts, *, conservative=False):
-        """Return this decoded frame's capture time on the local monotonic clock."""
+    def _fit_model(self):
+        candidates = list(self.samples)
+        if not candidates:
+            self.model = None
+            return
+        ordered_rtts = sorted(sample.corrected_rtt for sample in candidates)
+        lower = ordered_rtts[: max(1, (len(ordered_rtts) + 1) // 2)]
+        center = median(lower)
+        mad = median(abs(value - center) for value in lower)
+        minimum_rtt = ordered_rtts[0]
+        limit = minimum_rtt + max(RTT_FILTER_FLOOR_S, 3 * mad)
+        selected = [sample for sample in candidates if sample.corrected_rtt <= limit]
+
+        slope = 1.0
+        intercept = median(
+            sample.local_midpoint - sample.remote_midpoint for sample in selected
+        )
+        span = max(sample.remote_midpoint for sample in selected) - min(
+            sample.remote_midpoint for sample in selected
+        )
+        if len(selected) >= 3 and span >= MIN_DRIFT_SPAN_S:
+            weights = [
+                1 / max(sample.corrected_rtt, RTT_FLOOR_S) ** 2
+                for sample in selected
+            ]
+            total = sum(weights)
+            remote_mean = sum(
+                weight * sample.remote_midpoint
+                for weight, sample in zip(weights, selected)
+            ) / total
+            local_mean = sum(
+                weight * sample.local_midpoint
+                for weight, sample in zip(weights, selected)
+            ) / total
+            variance = sum(
+                weight * (sample.remote_midpoint - remote_mean) ** 2
+                for weight, sample in zip(weights, selected)
+            )
+            if variance > 0:
+                fitted = sum(
+                    weight
+                    * (sample.remote_midpoint - remote_mean)
+                    * (sample.local_midpoint - local_mean)
+                    for weight, sample in zip(weights, selected)
+                ) / variance
+                if abs(fitted - 1.0) <= MAX_DRIFT:
+                    slope = fitted
+                    intercept = local_mean - slope * remote_mean
+
+        residual = max(
+            abs(
+                sample.local_midpoint
+                - (slope * sample.remote_midpoint + intercept)
+            )
+            for sample in selected
+        )
+        self.model = _ClockModel(
+            slope=slope,
+            intercept=intercept,
+            uncertainty_s=minimum_rtt / 2 + residual,
+            minimum_rtt_s=minimum_rtt,
+            updated_at=max(sample.received_at for sample in selected),
+        )
+
+    def _request_probe(self, now):
         channel = self.channel
         if channel is None or channel.readyState != "open":
-            return None
-        now = time.monotonic()
-        if self.pending is not None and now - self.pending / 1e9 >= SYNC_TTL:
+            return
+        if self.pending is not None and now - self.pending / 1e9 >= PROBE_TIMEOUT_S:
             self.pending = None
+        if self.pending is not None or now < self.next_probe or channel.bufferedAmount:
+            return
+        self.pending = time.monotonic_ns()
+        channel.send(PROBE.pack(self.pending))
+        interval = (
+            BOOTSTRAP_INTERVAL_S
+            if len(self.samples) < 5
+            else STEADY_INTERVAL_S
+        )
+        self.next_probe = now + interval
+
+    def capture_estimate(self, receiver, pts):
+        """Return a decoded frame's capture interval on the local clock."""
+        now = time.monotonic()
+        self._request_probe(now)
+        model = self.model
         if (
-            self.pending is None
-            and now >= self.next_probe
-            and not channel.bufferedAmount
+            model is None
+            or now - model.updated_at >= SYNC_TTL
+            or now - self.anchor_received_at >= SYNC_TTL
         ):
-            self.pending = time.monotonic_ns()
-            channel.send(PROBE.pack(self.pending))
-            self.next_probe = now + 1
-        anchor = self.anchors.get(receiver.track.id)
-        if anchor is None or now - self.sample_at >= SYNC_TTL:
             return None
+        anchor = self.anchors.get(receiver.track.id)
+        if anchor is None:
+            return None
+
         # aiortc 1.14 rebases decoded PTS to the first complete RTP frame.
         # Reversing its mapper also works after packet loss and 32-bit wrap.
         origin = receiver._RTCRtpReceiver__timestamp_mapper._origin
         if origin is None:
             return None
-        delta = (pts + origin - anchor + (1 << 31)) & MASK
-        captured_at = self.sample_at + (delta - (1 << 31)) / RATE
-        if conservative:
-            captured_at -= self.probe_error_s
-        return captured_at if captured_at <= now else None
+        anchor_ticks, anchor_remote_time = anchor
+        delta = (pts + origin - anchor_ticks + (1 << 31)) & MASK
+        remote_capture = anchor_remote_time + (delta - (1 << 31)) / RATE
+        estimated = model.local_time(remote_capture)
+        uncertainty = model.uncertainty_s
+        if not math.isfinite(estimated) or estimated > now:
+            return None
+        return CaptureEstimate(
+            estimated_at=estimated,
+            earliest_at=estimated - uncertainty,
+            latest_at=estimated + uncertainty,
+            uncertainty_s=uncertainty,
+            sync_age_s=max(0.0, now - model.updated_at),
+            minimum_rtt_s=model.minimum_rtt_s,
+            drift_ppm=(model.slope - 1.0) * 1e6,
+        )
+
+    def capture_time(self, receiver, pts, *, conservative=False):
+        """Compatibility wrapper returning one local capture timestamp."""
+        estimate = self.capture_estimate(receiver, pts)
+        if estimate is None:
+            return None
+        return estimate.earliest_at if conservative else estimate.estimated_at
