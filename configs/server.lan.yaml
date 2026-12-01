@@ -13,14 +13,14 @@ signaling:
   send_timeout_s: 3
   close_timeout_s: 3
   tls:
-    cert: tls/lan-server.pem
-    key: tls/lan-server.key
+    cert: tls/lan-server-192.168.1.220.pem
+    key: tls/lan-server-192.168.1.220.key
 relay:
   host: 192.168.1.220
   port: 4433
   tls:
-    cert: tls/lan-server.pem
-    key: tls/lan-server.key
+    cert: tls/lan-server-192.168.1.220.pem
+    key: tls/lan-server-192.168.1.220.key
   idle_timeout_s: 10
   register_timeout_s: 5
   max_control_age_ms: 300

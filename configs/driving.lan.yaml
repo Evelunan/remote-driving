@@ -6,11 +6,11 @@ credentials:
   token_env: RD_OPERATOR_TOKEN
 network:
   signaling_url: wss://192.168.1.220:8765
-  signaling_ca_file: tls/lan-server.pem
+  signaling_ca_file: tls/lan-server-192.168.1.220.pem
   quic_host: 192.168.1.220
   quic_port: 4433
   quic_server_name: 192.168.1.220
-  quic_ca_file: tls/lan-server.pem
+  quic_ca_file: tls/lan-server-192.168.1.220.pem
   ice_servers: []
 control:
   send_hz: 50
