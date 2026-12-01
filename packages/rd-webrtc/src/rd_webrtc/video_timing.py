@@ -76,6 +76,7 @@ class _ClockModel:
 class PublisherTiming:
     def __init__(self, pc):
         self.origins = {}
+        self.expired_frames = 0
         channel = pc.createDataChannel(CHANNEL, ordered=False, maxRetransmits=0)
 
         @channel.on("message")
@@ -102,10 +103,11 @@ class PublisherTiming:
         view = VIEWS.index(track.id)
         encode = sender._next_encoded_frame
         encoded_pts = None
+        origin_learned = False
 
-        async def learn_origin(codec):
-            nonlocal encoded_pts
-            if encoded_pts is not None:
+        async def next_fresh_frame(codec):
+            nonlocal encoded_pts, origin_learned
+            if not origin_learned and encoded_pts is not None:
                 # The RTP loop requests the next frame only after transmitting
                 # the preceding one. Dropped encoder inputs never set this key.
                 wire_pts = sender._RTCRtpSender__rtp_timestamp
@@ -113,14 +115,27 @@ class PublisherTiming:
                     (wire_pts - encoded_pts) & MASK,
                     track.capture_origin,
                 )
-                sender._next_encoded_frame = encode
-                return await encode(codec)
+                origin_learned = True
             frame = await encode(codec)
             if frame is not None:
-                encoded_pts = frame.timestamp
+                age = time.monotonic() - track.last_captured_at
+                if age >= track.source.max_age_s:
+                    self.expired_frames += 1
+                    sender._RTCRtpSender__force_keyframe = True
+                    if self.expired_frames == 1 or not self.expired_frames % 30:
+                        logger.warning(
+                            "video encoded frame expired view=%s age_ms=%.1f "
+                            "dropped=%d",
+                            track.id,
+                            age * 1000,
+                            self.expired_frames,
+                        )
+                    return None
+                if not origin_learned:
+                    encoded_pts = frame.timestamp
             return frame
 
-        sender._next_encoded_frame = learn_origin
+        sender._next_encoded_frame = next_fresh_frame
 
 
 class ReceiverTiming:

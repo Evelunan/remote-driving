@@ -31,6 +31,47 @@ def reply(clock, timer, *, sent, remote_received, remote_sent, anchors=()):
     timer._reply(message)
 
 
+@pytest.mark.asyncio
+async def test_publisher_drops_frames_which_expire_during_encoding(monkeypatch):
+    clock = Clock(10.0)
+    monkeypatch.setattr(timing, "time", clock)
+    frames = [
+        SimpleNamespace(timestamp=value) for value in (100, 200, 300, 400)
+    ]
+
+    async def encode(codec):
+        return frames.pop(0)
+
+    sender = SimpleNamespace(
+        _next_encoded_frame=encode,
+        _RTCRtpSender__rtp_timestamp=0,
+        _RTCRtpSender__force_keyframe=False,
+    )
+    track = SimpleNamespace(
+        id="front",
+        source=SimpleNamespace(max_age_s=0.1),
+        capture_origin=9.0,
+        last_captured_at=9.8,
+    )
+    publisher = timing.PublisherTiming.__new__(timing.PublisherTiming)
+    publisher.origins, publisher.expired_frames = {}, 0
+    publisher.bind(sender, track)
+
+    assert await sender._next_encoded_frame(None) is None
+    assert publisher.expired_frames == 1
+    assert sender._RTCRtpSender__force_keyframe
+
+    track.last_captured_at = 9.95
+    assert (await sender._next_encoded_frame(None)).timestamp == 200
+    sender._RTCRtpSender__rtp_timestamp = 1200
+    assert (await sender._next_encoded_frame(None)).timestamp == 300
+    assert publisher.origins[0] == (1000, 9.0)
+
+    track.last_captured_at = 9.0
+    assert await sender._next_encoded_frame(None) is None
+    assert publisher.expired_frames == 2
+
+
 def test_four_timestamp_clock_matches_rebased_pts_through_wrap(monkeypatch):
     clock = Clock(100.04)
     monkeypatch.setattr(timing, "time", clock)

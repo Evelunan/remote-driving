@@ -1,5 +1,6 @@
 """Authenticated media receiver with owned, generation-scoped decode tasks."""
 
+import logging
 import time
 
 from aiortc import RTCSessionDescription
@@ -9,6 +10,8 @@ from rd_core.settings import VideoSafetySettings
 from rd_core.video_safety import VideoSource
 from rd_webrtc.session import MediaSession
 from rd_webrtc.video_timing import ReceiverTiming
+
+logger = logging.getLogger(__name__)
 
 
 class VideoStatus:
@@ -129,23 +132,34 @@ class WebRTCReceiver(MediaSession):
                 track.stop()
                 self._schedule_cleanup(peer_id, peer)
                 return
+            transceiver = next(
+                t for t in peer.pc.getTransceivers() if t.receiver.track is track
+            )
             if self._low_latency_vp8:
                 from rd_webrtc.vp8_jitter import enable_low_latency_vp8
 
-                transceiver = next(
-                    t for t in peer.pc.getTransceivers() if t.receiver.track is track
-                )
                 enable_low_latency_vp8(transceiver)
+            from rd_webrtc.receiver_backpressure import enable_receiver_backpressure
+
+            backpressure = enable_receiver_backpressure(transceiver)
             self._track_ids[peer].add(track.id)
             self._spawn_peer_task(
-                peer_id, peer, self._recv_track(peer_id, peer, track, timing, outage)
+                peer_id,
+                peer,
+                self._recv_track(
+                    peer_id, peer, track, timing, outage, backpressure
+                ),
             )
 
         return peer
 
-    async def _recv_track(self, peer_id, peer, track, timing=None, outage=None):
+    async def _recv_track(
+        self, peer_id, peer, track, timing=None, outage=None, backpressure=None
+    ):
         first = True
         last_pts = None
+        next_backpressure_log = time.monotonic() + 5
+        reported_drops = (0, 0)
         receiver = (
             next((r for r in peer.pc.getReceivers() if r.track is track), None)
             if timing is not None
@@ -201,6 +215,23 @@ class WebRTCReceiver(MediaSession):
                 if first:
                     self._emit_status("receiving", "首帧已到达")
                     first = False
+                if (
+                    backpressure is not None
+                    and time.monotonic() >= next_backpressure_log
+                ):
+                    diagnostics = backpressure.diagnostics()
+                    drops = (
+                        diagnostics["decoder_dropped"],
+                        diagnostics["decoded_dropped"],
+                    )
+                    if drops != reported_drops:
+                        logger.warning(
+                            "video receive overload view=%s diagnostics=%s",
+                            track.id,
+                            diagnostics,
+                        )
+                        reported_drops = drops
+                    next_backpressure_log = time.monotonic() + 5
         except MediaStreamError:
             if self._current(peer_id, peer):
                 self._schedule_cleanup(peer_id, peer)
