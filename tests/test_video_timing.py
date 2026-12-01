@@ -60,7 +60,7 @@ def test_four_timestamp_clock_matches_rebased_pts_through_wrap(monkeypatch):
     ) == pytest.approx(99.802)
 
 
-def test_high_rtt_and_delayed_replies_cannot_replace_a_good_model(monkeypatch):
+def test_high_rtt_refreshes_sync_without_replacing_a_good_model(monkeypatch):
     clock = Clock(20.010)
     monkeypatch.setattr(timing, "time", clock)
     timer = timing.ReceiverTiming()
@@ -76,8 +76,6 @@ def test_high_rtt_and_delayed_replies_cannot_replace_a_good_model(monkeypatch):
         remote_sent=120.005,
         anchors=((0, 90_000),),
     )
-    original = timer.model
-
     clock.now = 20.25
     reply(
         clock,
@@ -87,8 +85,16 @@ def test_high_rtt_and_delayed_replies_cannot_replace_a_good_model(monkeypatch):
         remote_sent=120.11,
         anchors=((0, 99_000),),
     )
-    assert timer.model is original
-    assert timer.anchors["front"] == (90_000, 120.005)
+    assert timer.model.intercept == pytest.approx(-100)
+    assert timer.model.minimum_rtt_s == pytest.approx(0.010)
+    assert timer.model.updated_at == pytest.approx(20.010)
+    assert timer.anchors["front"] == (99_000, 120.11)
+    assert timer.diagnostics()["status"] == "ready"
+    assert timer.diagnostics()["sync_age_ms"] == pytest.approx(0)
+    assert timer.diagnostics()["model_age_ms"] == pytest.approx(240)
+    estimate = timer.capture_estimate(receiver("front", 0), 99_000)
+    assert estimate is not None
+    assert estimate.earliest_at <= 20.11 <= estimate.latest_at
 
     clock.now += timing.SYNC_TTL + 0.01
     assert timer.capture_estimate(receiver("front", 0), 0) is None
@@ -187,6 +193,35 @@ def test_path_asymmetry_is_reported_as_uncertainty(monkeypatch):
     assert estimate.earliest_at <= 100.0 <= estimate.latest_at
 
 
+def test_future_midpoint_is_clipped_when_its_interval_overlaps_now(monkeypatch):
+    clock = Clock(100.0)
+    monkeypatch.setattr(timing, "time", clock)
+    timer = timing.ReceiverTiming()
+    timer.channel = SimpleNamespace(
+        readyState="open", bufferedAmount=0, send=lambda _: None
+    )
+    timer.next_probe = 200
+    reply(
+        clock,
+        timer,
+        sent=99.96,
+        remote_received=500.0,
+        remote_sent=500.0,
+        anchors=((0, 90_000),),
+    )
+
+    clock.now = 100.01
+    estimate = timer.capture_estimate(receiver("front", 0), 93_150)
+    assert estimate is not None
+    assert estimate.earliest_at == pytest.approx(99.995)
+    assert estimate.latest_at == pytest.approx(clock.now)
+    assert estimate.estimated_at == pytest.approx(100.0025)
+    assert estimate.uncertainty_s == pytest.approx(0.007505)
+
+    # An interval which is wholly after decode is still invalid RTP timing.
+    assert timer.capture_estimate(receiver("front", 0), 95_400) is None
+
+
 def test_diagnostics_report_rejected_and_stale_probes(monkeypatch):
     clock = Clock(10.2)
     monkeypatch.setattr(timing, "time", clock)
@@ -198,7 +233,7 @@ def test_diagnostics_report_rejected_and_stale_probes(monkeypatch):
     reply(
         clock,
         timer,
-        sent=10.0,
+        sent=9.0,
         remote_received=110.1,
         remote_sent=110.1,
     )
@@ -226,7 +261,13 @@ def test_exceptionally_low_rtt_does_not_starve_normal_followups(monkeypatch):
         readyState="open", bufferedAmount=0, send=lambda _: None
     )
     timer.next_probe = 1000
-    for remote, half_rtt in ((200.0, 0.0001), (205.0, 0.0015), (210.0, 0.0015)):
+    for remote, half_rtt in (
+        (200.0, 0.0001),
+        (206.0, 0.004),
+        (212.0, 0.004),
+        (218.0, 0.004),
+        (224.0, 0.004),
+    ):
         local = remote - 100
         clock.now = local + half_rtt
         reply(
@@ -235,11 +276,16 @@ def test_exceptionally_low_rtt_does_not_starve_normal_followups(monkeypatch):
             sent=local - half_rtt,
             remote_received=remote,
             remote_sent=remote,
+            anchors=((0, 90_000),),
         )
     diagnostics = timer.diagnostics()
     assert diagnostics["status"] == "ready"
-    assert diagnostics["selected_samples"] == 3
+    assert diagnostics["selected_samples"] == 1
     assert diagnostics["sync_age_ms"] == pytest.approx(0)
+    assert diagnostics["model_age_ms"] == pytest.approx(24_003.9)
+    estimate = timer.capture_estimate(receiver("front", 0), 90_000)
+    assert estimate is not None
+    assert estimate.earliest_at <= 124 <= estimate.latest_at
 
 
 def test_probe_bootstrap_timeout_and_malformed_reply(monkeypatch):

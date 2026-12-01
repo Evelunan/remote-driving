@@ -25,7 +25,11 @@ SYNC_TTL = 5.0
 PROBE_TIMEOUT_S = 1.0
 BOOTSTRAP_INTERVAL_S = 0.2
 STEADY_INTERVAL_S = 1.0
-MAX_PROBE_ERROR_S = 0.050
+# A slow but valid probe still constrains the clock offset, albeit with a wide
+# interval.  Reject only replies which took so long that the pending probe
+# would otherwise have been replaced.  The low-RTT selector prevents these
+# samples from displacing a better model.
+MAX_PROBE_RTT_S = PROBE_TIMEOUT_S
 MAX_SAMPLES = 32
 MIN_DRIFT_SPAN_S = 10.0
 MAX_DRIFT = 0.001  # Reject fits beyond +/-1000 ppm as a broken sample set.
@@ -129,6 +133,8 @@ class ReceiverTiming:
         self.anchors = {}
         self.anchor_received_at = 0.0
         self.rejected_probes = 0
+        self._logged_ready = False
+        self._logged_stale = False
 
     @property
     def probe_error_s(self):
@@ -136,10 +142,14 @@ class ReceiverTiming:
         return self.model.uncertainty_s if self.model is not None else 0.0
 
     def attach(self, channel):
-        if channel.label != CHANNEL or self.channel is not None:
+        if channel.label != CHANNEL:
+            logger.warning("incompatible video clock data channel ignored")
+            return
+        if self.channel is not None:
             return
         self.channel = channel
         channel.on("message", self._reply)
+        logger.info("video clock channel attached protocol=%s", CHANNEL)
 
     def _reply(self, message):
         if not isinstance(message, bytes) or self.pending is None:
@@ -164,7 +174,7 @@ class ReceiverTiming:
         if not math.isfinite(corrected_rtt) or corrected_rtt < 0:
             self.rejected_probes += 1
             return
-        if corrected_rtt / 2 > MAX_PROBE_ERROR_S:
+        if corrected_rtt > MAX_PROBE_RTT_S:
             self.rejected_probes += 1
             return
 
@@ -178,7 +188,6 @@ class ReceiverTiming:
         )
         self.samples.append(sample)
         self._fit_model()
-        logger.debug("video clock sample: %s", self.diagnostics(sample.received_at))
         self.anchor_received_at = sample.received_at
         remote_sent = remote_sent_ns / 1e9
         self.anchors = {
@@ -186,6 +195,12 @@ class ReceiverTiming:
             for index, ticks in ANCHOR.iter_unpack(message[REPLY.size :])
             if index < len(VIEWS)
         }
+        diagnostics = self.diagnostics(sample.received_at)
+        logger.debug("video clock sample: %s", diagnostics)
+        if not self._logged_ready:
+            logger.info("video clock ready: %s", diagnostics)
+            self._logged_ready = True
+        self._logged_stale = False
 
     def _fit_model(self):
         candidates = list(self.samples)
@@ -264,16 +279,20 @@ class ReceiverTiming:
                 "selected_samples": 0,
                 "rejected_probes": self.rejected_probes,
             }
-        age = max(0.0, now - model.updated_at)
+        model_age = max(0.0, now - model.updated_at)
+        probe_age = max(0.0, now - self.anchor_received_at)
         return {
             "protocol": CHANNEL,
-            "status": "ready" if age < SYNC_TTL else "stale",
+            "status": "ready" if probe_age < SYNC_TTL else "stale",
             "samples": len(self.samples),
             "selected_samples": model.selected_samples,
             "rejected_probes": self.rejected_probes,
             "minimum_rtt_ms": model.minimum_rtt_s * 1000,
-            "uncertainty_ms": (model.uncertainty_s + age * MAX_DRIFT) * 1000,
-            "sync_age_ms": age * 1000,
+            "uncertainty_ms": (
+                model.uncertainty_s + model_age * MAX_DRIFT
+            ) * 1000,
+            "sync_age_ms": probe_age * 1000,
+            "model_age_ms": model_age * 1000,
             "drift_ppm": (model.slope - 1.0) * 1e6,
         }
 
@@ -301,9 +320,11 @@ class ReceiverTiming:
         model = self.model
         if (
             model is None
-            or now - model.updated_at >= SYNC_TTL
             or now - self.anchor_received_at >= SYNC_TTL
         ):
+            if model is not None and not self._logged_stale:
+                logger.warning("video clock stale: %s", self.diagnostics(now))
+                self._logged_stale = True
             return None
         anchor = self.anchors.get(receiver.track.id)
         if anchor is None:
@@ -318,16 +339,27 @@ class ReceiverTiming:
         delta = (pts + origin - anchor_ticks + (1 << 31)) & MASK
         remote_capture = anchor_remote_time + (delta - (1 << 31)) / RATE
         estimated = model.local_time(remote_capture)
-        sync_age = max(0.0, now - model.updated_at)
+        model_age = max(0.0, now - model.updated_at)
+        sync_age = max(0.0, now - self.anchor_received_at)
         # A fresh probe arrives every second in steady state. Grow the bound
-        # while extrapolating so an aging model never looks more precise.
-        uncertainty = model.uncertainty_s + sync_age * MAX_DRIFT
-        if not math.isfinite(estimated) or estimated > now:
+        # while extrapolating from the selected low-RTT samples. A newer valid
+        # probe keeps the correlation live even when its queued RTT prevents it
+        # from improving the center estimate.
+        uncertainty = model.uncertainty_s + model_age * MAX_DRIFT
+        if not math.isfinite(estimated) or estimated - uncertainty > now:
             return None
+        # Capture necessarily happened before decode. If path asymmetry puts the
+        # midpoint slightly in the future but its interval overlaps the past,
+        # intersect that interval with this physical constraint instead of
+        # turning an otherwise valid picture into "time unknown".
+        earliest = estimated - uncertainty
+        latest = min(estimated + uncertainty, now)
+        estimated = (earliest + latest) / 2
+        uncertainty = (latest - earliest) / 2
         return CaptureEstimate(
             estimated_at=estimated,
-            earliest_at=estimated - uncertainty,
-            latest_at=estimated + uncertainty,
+            earliest_at=earliest,
+            latest_at=latest,
             uncertainty_s=uncertainty,
             sync_age_s=sync_age,
             minimum_rtt_s=model.minimum_rtt_s,

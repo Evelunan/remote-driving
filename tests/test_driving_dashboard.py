@@ -266,7 +266,7 @@ def test_dashboard_control_status_tracks_worker_and_clears_on_logout(legacy_pyth
             1, now, VideoSource("vehicle-42", 42, "peer-unknown")
         )
         window._update_primary_video_status()
-        assert video._status_label.text() == "主画面延迟未知或过高"
+        assert video._status_label.text() == "主画面延迟未知"
         assert not video.is_online()
         window.video_gate.recovery_s = 0
         for source, expected in [

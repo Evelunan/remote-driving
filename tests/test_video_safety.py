@@ -43,9 +43,11 @@ def test_capture_deadline_expires_even_if_gui_stops_and_unknown_breaks_recovery(
     assert gate.observe(1, 10, source, captured_at=9.90, now=10)
     assert not gate.snapshot(now=10.06).ready
     assert not gate.observe(2, 10.06, source, captured_at=9.7, now=10.06)
+    assert gate.snapshot(now=10.06).reason == "capture_too_old"
     assert gate.observe(3, 10.07, source, captured_at=10.05, now=10.07)
     # Two unique paints may share one Windows monotonic clock tick.
     assert not gate.observe(4, 10.07, source, now=10.08)
+    assert gate.snapshot(now=10.08).reason == "capture_time_unknown"
     assert not gate.snapshot(now=10.08).ready
 
 
@@ -263,7 +265,7 @@ def test_live_gui_keeps_status_during_manual_control_and_video_lifecycle(
             delayed_capture.set()
             camera_silent.clear()
             video_row = panel.get_connection_items()['video']
-            until(lambda: video_row._status_label.text() == '主画面延迟未知或过高'
+            until(lambda: video_row._status_label.text() == '主画面延迟过高'
                   and window.fb.get('front').captured_at is not None)
             Device.axis = 64
             control_button.click()
@@ -282,8 +284,8 @@ def test_live_gui_keeps_status_during_manual_control_and_video_lifecycle(
             assert client.connection is connection and window._receiver_thread is receiver
             frame = window.fb.get('front')
             assert frame.received_at - frame.captured_at >= settings.video.max_capture_age_ms / 1000
-            assert window.video_gate.snapshot().reason == 'capture_unknown_or_expired'
-            assert video_row._status_label.text() == '主画面延迟未知或过高'
+            assert window.video_gate.snapshot().reason == 'capture_too_old'
+            assert video_row._status_label.text() == '主画面延迟过高'
             assert panel.get_connection_items()['control'].is_online()
             assert panel.get_connection_items()['control']._status_label.text() == '发送中'
             assert control_button.text() == '停止控制'

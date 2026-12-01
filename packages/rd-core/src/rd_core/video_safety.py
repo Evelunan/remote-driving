@@ -106,13 +106,20 @@ class VideoGate:
                 return False
             self._sequence = sequence
             if (
-                (self._received_at is not None and received_at < self._received_at)
-                or captured_at is None
+                captured_at is None
                 or not math.isfinite(captured_at)
-                or not 0 <= now - captured_at < self.capture_age_s
+                or captured_at > now
+            ):
+                self._invalidate("capture_time_unknown")
+                return False
+            if now - captured_at >= self.capture_age_s:
+                self._invalidate("capture_too_old")
+                return False
+            if (
+                (self._received_at is not None and received_at < self._received_at)
                 or not 0 <= now - received_at < self.max_age_s
             ):
-                self._invalidate("capture_unknown_or_expired")
+                self._invalidate("picture_expired")
                 return False
             self._received_at = received_at
             self._expires_at = min(

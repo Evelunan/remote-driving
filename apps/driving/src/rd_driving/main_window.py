@@ -535,7 +535,8 @@ class MainWindow(QMainWindow):
             "recovering_picture": "传输中",
             "picture_hidden": "主画面已隐藏",
             "picture_expired": "主画面已过期",
-            "capture_unknown_or_expired": "主画面延迟未知或过高",
+            "capture_time_unknown": "主画面延迟未知",
+            "capture_too_old": "主画面延迟过高",
         }.get(picture.reason, "主画面不可用")
         self._control_panel.set_connection_status("video", transmitting, text)
 
