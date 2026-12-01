@@ -27,10 +27,10 @@ BOOTSTRAP_INTERVAL_S = 0.2
 STEADY_INTERVAL_S = 1.0
 MAX_PROBE_ERROR_S = 0.050
 MAX_SAMPLES = 32
-MIN_DRIFT_SPAN_S = 2.0
+MIN_DRIFT_SPAN_S = 10.0
 MAX_DRIFT = 0.001  # Reject fits beyond +/-1000 ppm as a broken sample set.
 RTT_FLOOR_S = 0.001
-RTT_FILTER_FLOOR_S = 0.002
+RTT_FILTER_FLOOR_S = 0.005
 
 logger = logging.getLogger(__name__)
 

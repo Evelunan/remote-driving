@@ -108,7 +108,7 @@ def test_low_rtt_window_fits_clock_drift_and_rejects_queueing(monkeypatch):
     timer.next_probe = 10_000
     slope, offset = 1.0001, -900.0
 
-    for remote in (1000.0, 1001.0, 1002.0):
+    for remote in (1000.0, 1005.0, 1010.0):
         local = slope * remote + offset
         clock.now = local + 0.005
         reply(
@@ -122,7 +122,7 @@ def test_low_rtt_window_fits_clock_drift_and_rejects_queueing(monkeypatch):
 
     # This sample spent much longer in the reverse path. Its midpoint is biased,
     # so it must not influence the low-RTT fit.
-    remote = 1002.5
+    remote = 1012.5
     local = slope * remote + offset
     clock.now = local + 0.080
     reply(
@@ -134,7 +134,7 @@ def test_low_rtt_window_fits_clock_drift_and_rejects_queueing(monkeypatch):
         anchors=((0, 1_045_000),),
     )
 
-    remote = 1003.0
+    remote = 1015.0
     local = slope * remote + offset
     clock.now = local + 0.005
     reply(
@@ -155,10 +155,10 @@ def test_low_rtt_window_fits_clock_drift_and_rejects_queueing(monkeypatch):
     assert diagnostics["minimum_rtt_ms"] == pytest.approx(10)
     assert diagnostics["drift_ppm"] == pytest.approx(100, abs=0.01)
 
-    # The latest RTP anchor is at remote=1003.0. This frame was captured 100 ms
+    # The latest RTP anchor is at remote=1015.0. This frame was captured 100 ms
     # earlier, and its known local truth remains inside the reported interval.
     estimate = timer.capture_estimate(receiver("front", 0), 1_081_000)
-    truth = slope * 1002.9 + offset
+    truth = slope * 1014.9 + offset
     assert estimate.estimated_at == pytest.approx(truth, abs=1e-7)
     assert estimate.earliest_at <= truth <= estimate.latest_at
     assert estimate.drift_ppm == pytest.approx(100, abs=0.01)
@@ -216,6 +216,30 @@ def test_diagnostics_report_rejected_and_stale_probes(monkeypatch):
     assert timer.diagnostics()["status"] == "ready"
     clock.now += timing.SYNC_TTL + 0.01
     assert timer.diagnostics()["status"] == "stale"
+
+
+def test_exceptionally_low_rtt_does_not_starve_normal_followups(monkeypatch):
+    clock = Clock(0)
+    monkeypatch.setattr(timing, "time", clock)
+    timer = timing.ReceiverTiming()
+    timer.channel = SimpleNamespace(
+        readyState="open", bufferedAmount=0, send=lambda _: None
+    )
+    timer.next_probe = 1000
+    for remote, half_rtt in ((200.0, 0.0001), (205.0, 0.0015), (210.0, 0.0015)):
+        local = remote - 100
+        clock.now = local + half_rtt
+        reply(
+            clock,
+            timer,
+            sent=local - half_rtt,
+            remote_received=remote,
+            remote_sent=remote,
+        )
+    diagnostics = timer.diagnostics()
+    assert diagnostics["status"] == "ready"
+    assert diagnostics["selected_samples"] == 3
+    assert diagnostics["sync_age_ms"] == pytest.approx(0)
 
 
 def test_probe_bootstrap_timeout_and_malformed_reply(monkeypatch):
