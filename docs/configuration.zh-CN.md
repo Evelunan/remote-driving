@@ -158,6 +158,8 @@ direnv exec . uv run --no-sync rd-vehicle --config configs/vehicle.single-camera
 
 主视角和画面健康提示使用 `video.primary_view`、`stale_frame_ms` 和 `recovery_ms`。控制会话通过 QUIC 独立认证并自动配对，视频配置只作用于媒体链路。详见[视频状态与控制授权](video-safety.zh-CN.md)。
 
+驾驶台视频区域上方可在“主画面优先”和“四宫格”间切换。四宫格让左右视角与主视角获得相同的显示区域；切换只调整已有画面的位置，不改变采集、传输或主视角安全判断。退出会话后，本次应用运行期间仍保留所选布局。
+
 ## 可选视频链路优化
 
 车辆端可在 Linux 物理 PyAV 摄像头的 `cameras[]` 条目中加上 `capture_pixel_format: yuv420p` 进行对照。MJPEG 解码后直接转换为编码器所用的有限范围 YUV420P。默认 `bgr24`，OpenCV 和合成源继续输出 BGR。这个选项需要摄像头实际协商的宽高均为偶数。

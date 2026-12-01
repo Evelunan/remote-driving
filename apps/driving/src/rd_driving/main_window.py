@@ -12,10 +12,12 @@ from PyQt6.QtCore import QTimer, pyqtSignal
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
     QApplication,
+    QButtonGroup,
     QFrame,
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QPushButton,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -36,7 +38,12 @@ from rd_driving.infrastructure.workers import (
 from rd_driving.infrastructure.workers.control_system_thread import STATUS_TEXT
 from rd_driving.shutdown import shutdown_deadline, shutdown_signals
 from rd_driving.ui.widgets import LoginPage
-from rd_driving.ui.widgets.multi_video_widget import CAMERA_NAMES, MultiVideoWidget
+from rd_driving.ui.widgets.multi_video_widget import (
+    CAMERA_NAMES,
+    LAYOUT_FRONT_DOMINANT,
+    LAYOUT_GRID,
+    MultiVideoWidget,
+)
 
 logger = get_logger(__name__)
 
@@ -90,6 +97,7 @@ class MainWindow(QMainWindow):
         self._control_panel = None
         self._navbar = None
         self._time_label = None
+        self._video_layout_mode = LAYOUT_FRONT_DOMINANT
 
         # 标记服务是否正在运行
         self._services_running = False
@@ -373,6 +381,37 @@ class MainWindow(QMainWindow):
             primary_view=self.settings.video.primary_view,
         )
         self._multi_video_widget.apply_theme(self._theme)
+        self._multi_video_widget.set_layout(self._video_layout_mode)
+        video_area = QWidget()
+        video_layout = QVBoxLayout(video_area)
+        video_layout.setContentsMargins(0, 0, 0, 0)
+        video_layout.setSpacing(8)
+        toolbar = QWidget()
+        toolbar_layout = QHBoxLayout(toolbar)
+        toolbar_layout.setContentsMargins(0, 0, 0, 0)
+        toolbar_layout.setSpacing(8)
+        toolbar_layout.addWidget(QLabel("画面布局"))
+        self._layout_buttons = {}
+        self._layout_button_group = QButtonGroup(toolbar)
+        self._layout_button_group.setExclusive(True)
+        for mode, title in (
+            (LAYOUT_FRONT_DOMINANT, "主画面优先"),
+            (LAYOUT_GRID, "四宫格"),
+        ):
+            button = QPushButton(title)
+            button.setObjectName(f"videoLayout_{mode}")
+            button.setAccessibleName(f"{title}布局")
+            button.setCheckable(True)
+            button.setChecked(mode == self._video_layout_mode)
+            button.setMinimumHeight(36)
+            button.setStyleSheet(self._theme.get_button_style(compact=True))
+            button.clicked.connect(lambda checked, selected=mode: self._set_video_layout(selected))
+            self._layout_button_group.addButton(button)
+            self._layout_buttons[mode] = button
+            toolbar_layout.addWidget(button)
+        toolbar_layout.addStretch()
+        video_layout.addWidget(toolbar)
+        video_layout.addWidget(self._multi_video_widget, 1)
         self._control_panel = UIFactory.create_control_panel()
         self._control_panel.video_toggle_requested.connect(self._toggle_video)
         self._control_panel.control_toggle_requested.connect(self._toggle_control)
@@ -381,12 +420,17 @@ class MainWindow(QMainWindow):
         self._control_panel.set_usb_connect_callback(self._connect_usb)
 
         # 直接添加组件，不设置 alignment，让 QHBoxLayout 自动拉伸高度
-        content_layout.addWidget(self._multi_video_widget, 1)
+        content_layout.addWidget(video_area, 1)
         content_layout.addWidget(self._control_panel, 0)
         layout.addWidget(content, 1)
 
         # 底部栏
         layout.addWidget(self._create_footer())
+
+    def _set_video_layout(self, mode: str) -> None:
+        self._video_layout_mode = mode
+        self._multi_video_widget.set_layout(mode)
+        self._layout_buttons[mode].setChecked(True)
 
     def _create_footer(self) -> QFrame:
         footer = QFrame()

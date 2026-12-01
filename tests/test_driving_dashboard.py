@@ -1,6 +1,56 @@
 import pytest
 
 
+def test_dashboard_can_switch_to_equal_camera_layout(legacy_python):
+    legacy_python(
+        "driving",
+        r"""
+        import os
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PyQt6.QtWidgets import QApplication
+        from rd_core.settings import DrivingSettings, VideoSafetySettings
+        from rd_driving.main_window import MainWindow
+        from rd_driving.ui.widgets.multi_video_widget import (
+            LAYOUT_FRONT_DOMINANT, LAYOUT_GRID,
+        )
+
+        app = QApplication([])
+        window = MainWindow(settings=DrivingSettings(
+            video=VideoSafetySettings(primary_view="front")
+        ))
+        window._setup_control_page()
+        window._stacked_widget.setCurrentWidget(window._control_page)
+        window.resize(1200, 750)
+        window.show()
+        app.processEvents()
+        video = window._multi_video_widget
+        left, right = video.get_display("left"), video.get_display("right")
+        main = video.get_display("front")
+        original_side_height = left.height()
+        assert video._layout_mode == LAYOUT_FRONT_DOMINANT
+        assert window._layout_buttons[LAYOUT_FRONT_DOMINANT].isChecked()
+
+        window._layout_buttons[LAYOUT_GRID].click()
+        app.processEvents()
+        assert video._layout_mode == LAYOUT_GRID
+        assert window._layout_buttons[LAYOUT_GRID].isChecked()
+        assert not window._layout_buttons[LAYOUT_FRONT_DOMINANT].isChecked()
+        assert left.height() > original_side_height
+        assert abs(left.height() - main.height()) <= 1
+        assert abs(right.height() - main.height()) <= 1
+        assert all(not video.get_display(name).visibleRegion().isEmpty()
+                   for name in ("front", "back", "left", "right"))
+
+        window._layout_buttons[LAYOUT_FRONT_DOMINANT].click()
+        app.processEvents()
+        assert video._layout_mode == LAYOUT_FRONT_DOMINANT
+        assert left.height() < main.height()
+        window.close()
+        app.processEvents()
+        """,
+    )
+
+
 @pytest.mark.parametrize("theme", ["modern_glass", "dark_tech"])
 def test_dashboard_fits_four_cameras_and_key_metrics(legacy_python, theme):
     legacy_python(
