@@ -148,6 +148,12 @@ def test_low_rtt_window_fits_clock_drift_and_rejects_queueing(monkeypatch):
     assert timer.model.slope == pytest.approx(slope, abs=1e-8)
     assert (timer.model.slope - 1) * 1e6 == pytest.approx(100, abs=0.01)
     assert timer.model.minimum_rtt_s == pytest.approx(0.010)
+    diagnostics = timer.diagnostics(clock.now)
+    assert diagnostics["status"] == "ready"
+    assert diagnostics["samples"] == 5
+    assert diagnostics["selected_samples"] == 4
+    assert diagnostics["minimum_rtt_ms"] == pytest.approx(10)
+    assert diagnostics["drift_ppm"] == pytest.approx(100, abs=0.01)
 
     # The latest RTP anchor is at remote=1003.0. This frame was captured 100 ms
     # earlier, and its known local truth remains inside the reported interval.
@@ -179,6 +185,37 @@ def test_path_asymmetry_is_reported_as_uncertainty(monkeypatch):
     assert estimate.estimated_at == pytest.approx(100.019)
     assert estimate.uncertainty_s == pytest.approx(0.020)
     assert estimate.earliest_at <= 100.0 <= estimate.latest_at
+
+
+def test_diagnostics_report_rejected_and_stale_probes(monkeypatch):
+    clock = Clock(10.2)
+    monkeypatch.setattr(timing, "time", clock)
+    timer = timing.ReceiverTiming()
+    timer.channel = SimpleNamespace(
+        readyState="open", bufferedAmount=0, send=lambda _: None
+    )
+    timer.next_probe = 100
+    reply(
+        clock,
+        timer,
+        sent=10.0,
+        remote_received=110.1,
+        remote_sent=110.1,
+    )
+    assert timer.diagnostics()["status"] == "calibrating"
+    assert timer.diagnostics()["rejected_probes"] == 1
+
+    clock.now = 11.01
+    reply(
+        clock,
+        timer,
+        sent=11.0,
+        remote_received=111.005,
+        remote_sent=111.005,
+    )
+    assert timer.diagnostics()["status"] == "ready"
+    clock.now += timing.SYNC_TTL + 0.01
+    assert timer.diagnostics()["status"] == "stale"
 
 
 def test_probe_bootstrap_timeout_and_malformed_reply(monkeypatch):

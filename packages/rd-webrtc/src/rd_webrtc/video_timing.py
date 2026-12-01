@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import struct
 import time
@@ -30,6 +31,8 @@ MIN_DRIFT_SPAN_S = 2.0
 MAX_DRIFT = 0.001  # Reject fits beyond +/-1000 ppm as a broken sample set.
 RTT_FLOOR_S = 0.001
 RTT_FILTER_FLOOR_S = 0.002
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -60,6 +63,7 @@ class _ClockModel:
     uncertainty_s: float
     minimum_rtt_s: float
     updated_at: float
+    selected_samples: int
 
     def local_time(self, remote_time: float) -> float:
         return self.slope * remote_time + self.intercept
@@ -124,6 +128,7 @@ class ReceiverTiming:
         self.model: _ClockModel | None = None
         self.anchors = {}
         self.anchor_received_at = 0.0
+        self.rejected_probes = 0
 
     @property
     def probe_error_s(self):
@@ -150,14 +155,17 @@ class ReceiverTiming:
         local_sent_ns = self.pending
         self.pending = None
         if remote_sent_ns < remote_received_ns or local_received_ns < local_sent_ns:
+            self.rejected_probes += 1
             return
 
         local_elapsed = (local_received_ns - local_sent_ns) / 1e9
         remote_elapsed = (remote_sent_ns - remote_received_ns) / 1e9
         corrected_rtt = local_elapsed - remote_elapsed
         if not math.isfinite(corrected_rtt) or corrected_rtt < 0:
+            self.rejected_probes += 1
             return
         if corrected_rtt / 2 > MAX_PROBE_ERROR_S:
+            self.rejected_probes += 1
             return
 
         # Standard four-timestamp correlation maps the two processing-interval
@@ -170,6 +178,7 @@ class ReceiverTiming:
         )
         self.samples.append(sample)
         self._fit_model()
+        logger.debug("video clock sample: %s", self.diagnostics(sample.received_at))
         self.anchor_received_at = sample.received_at
         remote_sent = remote_sent_ns / 1e9
         self.anchors = {
@@ -240,7 +249,33 @@ class ReceiverTiming:
             uncertainty_s=minimum_rtt / 2 + residual,
             minimum_rtt_s=minimum_rtt,
             updated_at=max(sample.received_at for sample in selected),
+            selected_samples=len(selected),
         )
+
+    def diagnostics(self, now=None):
+        """Return a small snapshot suitable for logs and field diagnostics."""
+        now = time.monotonic() if now is None else now
+        model = self.model
+        if model is None:
+            return {
+                "protocol": CHANNEL,
+                "status": "calibrating",
+                "samples": len(self.samples),
+                "selected_samples": 0,
+                "rejected_probes": self.rejected_probes,
+            }
+        age = max(0.0, now - model.updated_at)
+        return {
+            "protocol": CHANNEL,
+            "status": "ready" if age < SYNC_TTL else "stale",
+            "samples": len(self.samples),
+            "selected_samples": model.selected_samples,
+            "rejected_probes": self.rejected_probes,
+            "minimum_rtt_ms": model.minimum_rtt_s * 1000,
+            "uncertainty_ms": (model.uncertainty_s + age * MAX_DRIFT) * 1000,
+            "sync_age_ms": age * 1000,
+            "drift_ppm": (model.slope - 1.0) * 1e6,
+        }
 
     def _request_probe(self, now):
         channel = self.channel
