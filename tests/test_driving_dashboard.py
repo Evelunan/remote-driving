@@ -137,8 +137,27 @@ def test_dashboard_control_status_tracks_worker_and_clears_on_logout(legacy_pyth
             assert channel._status_label.text() == STATUS_TEXT["registered"]
 
         window._bridge.control_target_changed.emit("vehicle-42")
-        window.video_gate.recovery_s = 0
         video = window._control_panel.get_connection_items()["video"]
+        now = time.monotonic()
+        window.video_gate.observe(
+            1, now, VideoSource("vehicle-42", 42, "peer-recover"), captured_at=now
+        )
+        window._update_primary_video_status()
+        assert video._status_label.text() == "传输中"
+        assert video.is_online()
+        window.video_gate.observe(
+            1, now, VideoSource("another", 42, "peer-other"), captured_at=now
+        )
+        window._update_primary_video_status()
+        assert video._status_label.text() == "画面与控制目标不符"
+        assert not video.is_online()
+        window.video_gate.observe(
+            1, now, VideoSource("vehicle-42", 42, "peer-unknown")
+        )
+        window._update_primary_video_status()
+        assert video._status_label.text() == "主画面延迟未知或过高"
+        assert not video.is_online()
+        window.video_gate.recovery_s = 0
         for source, expected in [
             (VideoSource("vehicle-42", 7, "peer-a"), "画面与控制目标不符"),
             (VideoSource("another", 42, "peer-b"), "画面与控制目标不符"),

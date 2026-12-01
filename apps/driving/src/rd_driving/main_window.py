@@ -466,7 +466,8 @@ class MainWindow(QMainWindow):
 
     def _update_primary_video_status(self):
         picture = self.video_gate.snapshot()
-        if picture.ready and (
+        transmitting = picture.reason in ("ready", "recovering_picture")
+        if transmitting and (
             picture.source.session != self._session_id or (
                 self._controlled_vehicle is not None
                 and picture.source.principal != self._controlled_vehicle
@@ -476,12 +477,12 @@ class MainWindow(QMainWindow):
             return
         text = {
             "ready": "传输中",
-            "recovering_picture": "主画面恢复中",
+            "recovering_picture": "传输中",
             "picture_hidden": "主画面已隐藏",
             "picture_expired": "主画面已过期",
             "capture_unknown_or_expired": "主画面延迟未知或过高",
         }.get(picture.reason, "主画面不可用")
-        self._control_panel.set_connection_status("video", picture.ready, text)
+        self._control_panel.set_connection_status("video", transmitting, text)
 
     def _connect_usb(self):
         if self._services_running and self._control_thread is not None:
