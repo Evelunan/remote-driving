@@ -404,13 +404,18 @@ def observe_display(widget, cache, probe):
             *,
             on_presented=None,
             captured_at=None,
+            capture_uncertainty_s=None,
             name=name,
             display=display,
             original=original,
         ):
             if frame_id == display._last_frame_id:
                 return original(
-                    frame, frame_id, on_presented=on_presented, captured_at=captured_at
+                    frame,
+                    frame_id,
+                    on_presented=on_presented,
+                    captured_at=captured_at,
+                    capture_uncertainty_s=capture_uncertainty_s,
                 )
             with cache.probe_lock:
                 key = cache.associations.get((name, frame_id))
@@ -423,7 +428,13 @@ def observe_display(widget, cache, probe):
                 if on_presented is not None:
                     on_presented()
 
-            original(frame, frame_id, on_presented=presented, captured_at=captured_at)
+            original(
+                frame,
+                frame_id,
+                on_presented=presented,
+                captured_at=captured_at,
+                capture_uncertainty_s=capture_uncertainty_s,
+            )
             probe.mark(key, "render_end")
 
         display.update_frame = update

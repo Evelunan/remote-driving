@@ -86,6 +86,7 @@ class Observations(FrameBuffer):
                 *,
                 on_presented=None,
                 captured_at=None,
+                capture_uncertainty_s=None,
                 name=name,
                 original=original,
             ):
@@ -102,7 +103,11 @@ class Observations(FrameBuffer):
                         on_presented()
 
                 original(
-                    pixels, frame_id, on_presented=painted, captured_at=captured_at
+                    pixels,
+                    frame_id,
+                    on_presented=painted,
+                    captured_at=captured_at,
+                    capture_uncertainty_s=capture_uncertainty_s,
                 )
 
             display.update_frame = update
