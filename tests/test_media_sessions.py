@@ -120,13 +120,15 @@ async def _check_media_recovery(
     frames, statuses = {"driver": [], "viewer": []}, []
     timed_sources = set()
 
-    def received(name, frame, source, captured_at):
+    def received(name, frame, source, captured_at, capture_estimate_at):
         frames["driver"].append((name, frame.shape))
         if captured_at is not None:
             assert 0 <= time.monotonic() - captured_at < 1
+            assert capture_estimate_at is not None
+            assert capture_estimate_at >= captured_at
             timed_sources.add(source.peer_id)
 
-    driver.on_frame(received, include_capture_time=True)
+    driver.on_frame(received, include_capture_estimate=True)
     viewer.on_frame(
         lambda name, frame, source: frames["viewer"].append((name, frame.shape))
     )

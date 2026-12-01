@@ -1,6 +1,8 @@
 """Paint the latest BGR frame when Qt presents this view."""
 
 import time
+from collections import deque
+from statistics import median
 
 import numpy as np
 from PyQt6.QtCore import QRect, Qt
@@ -36,7 +38,8 @@ class VideoDisplay(QWidget):
         self._current_frame: np.ndarray | None = None
         self._image = QImage()
         self._resolution = (0, 0)
-        self._pending_capture = self._painted_capture = None
+        self._pending_capture = None
+        self._latency_samples = deque(maxlen=7)
         self._last_frame_id = self._presented_id = -1
         self._on_presented = None
         self._fps = self._frame_count = 0
@@ -118,7 +121,12 @@ class VideoDisplay(QWidget):
         if not self._image.isNull() and self._presented_id != self._last_frame_id:
             self._count_painted_frame()
             self._presented_id = self._last_frame_id
-            self._painted_capture = self._pending_capture
+            capture = self._pending_capture
+            painted_at = time.monotonic()
+            if capture is None or capture > painted_at:
+                self._latency_samples.clear()
+            else:
+                self._latency_samples.append((painted_at - capture) * 1000)
             if self._on_presented is not None:
                 self._on_presented()
 
@@ -128,7 +136,8 @@ class VideoDisplay(QWidget):
         self._message = text
         self.setAccessibleDescription(text)
         self._resolution = (0, 0)
-        self._pending_capture = self._painted_capture = None
+        self._pending_capture = None
+        self._latency_samples.clear()
         self._last_frame_id = self._presented_id = -1
         self._on_presented = None
         self._fps = self._frame_count = 0
@@ -144,9 +153,9 @@ class VideoDisplay(QWidget):
         return self._fps
 
     def get_latency_ms(self) -> int | None:
-        if self._painted_capture is None:
+        if not self._latency_samples:
             return None
-        return round((time.monotonic() - self._painted_capture) * 1000)
+        return round(median(self._latency_samples))
 
     def get_resolution(self) -> tuple[int, int]:
         return self._resolution

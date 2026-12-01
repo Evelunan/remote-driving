@@ -1,5 +1,7 @@
 """Arrange four camera feeds while keeping the configured primary view visible."""
 
+import time
+
 from PyQt6.QtCore import QObject, Qt, pyqtSignal, pyqtSlot
 from PyQt6.QtWidgets import (
     QFrame,
@@ -64,6 +66,7 @@ class MultiVideoWidget(QWidget):
             raise ValueError("stale_frame_ms must be positive")
         self._stale_after_s = stale_frame_ms / 1000
         self._availability = {name: "waiting" for name in CAMERA_NAMES}
+        self._last_metric_update = {name: float("-inf") for name in CAMERA_NAMES}
         self._layout_mode: str | None = None
 
         self._grid = QGridLayout(self)
@@ -87,7 +90,7 @@ class MultiVideoWidget(QWidget):
             metrics = QLabel(_EMPTY_CAMERA_METRICS, objectName="cameraMetrics")
             metrics.setToolTip(
                 "分辨率（宽×高）· 实际绘制帧率（fps）· "
-                "当前显示帧距车辆端读取的估算延迟（ms）。"
+                "最近已绘制帧从车辆端读取完成到 Qt 绘制完成的估算延迟中位数（ms）。"
             )
             self._displays[cam] = display
             self._metrics[cam] = metrics
@@ -190,24 +193,41 @@ class MultiVideoWidget(QWidget):
             if state == "fresh":
                 if expiry_only:
                     continue
-                callback = None
-                if cam == self._primary_view and self._video_gate is not None:
-                    callback = lambda f=frame: self._video_gate.observe(
-                        f.id, f.received_at, f.source, captured_at=f.captured_at
-                    )
                 self._displays[cam].update_frame(
                     frame.frame,
                     frame.id,
-                    on_presented=callback,
-                    captured_at=frame.captured_at,
+                    on_presented=lambda f=frame, view=cam: self._on_frame_presented(
+                        view, f
+                    ),
+                    captured_at=(
+                        frame.capture_estimate_at
+                        if frame.capture_estimate_at is not None
+                        else frame.captured_at
+                    ),
                 )
             elif self._availability[cam] != state:
                 if cam == self._primary_view and self._video_gate is not None:
                     self._video_gate.invalidate("picture_unavailable")
                 message = "接收画面已过期" if state == "stale" else "等待视频流..."
                 self._displays[cam].show_message(message)
+                self._last_metric_update[cam] = float("-inf")
                 self.set_camera_stats(cam, 0, 0, 0, None)
             self._availability[cam] = state
+
+    def _on_frame_presented(self, view, frame):
+        if view == self._primary_view and self._video_gate is not None:
+            self._video_gate.observe(
+                frame.id, frame.received_at, frame.source, captured_at=frame.captured_at
+            )
+        now = time.monotonic()
+        if now - self._last_metric_update[view] < 0.5:
+            return
+        self._last_metric_update[view] = now
+        display = self._displays[view]
+        width, height = display.get_resolution()
+        self.set_camera_stats(
+            view, display.get_fps(), width, height, display.get_latency_ms()
+        )
 
     def set_camera_stats(
         self, key: str, fps: int, width: int, height: int, latency_ms: int | None
@@ -223,7 +243,7 @@ class MultiVideoWidget(QWidget):
             label.setText(text)
         label.setToolTip(
             f"分辨率 {resolution} · 实际绘制帧率 {fps or '--'} FPS · "
-            f"当前显示帧估算延迟 {latency} ms"
+            f"最近已绘制帧估算延迟中位数 {latency} ms"
         )
         label.setAccessibleDescription(label.toolTip())
 
@@ -259,6 +279,7 @@ class MultiVideoWidget(QWidget):
             self._video_gate.invalidate(reason)
         for cam, display in self._displays.items():
             display.show_message(message)
+            self._last_metric_update[cam] = float("-inf")
             self.set_camera_stats(cam, 0, 0, 0, None)
 
     def showEvent(self, event):

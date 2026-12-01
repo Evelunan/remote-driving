@@ -125,7 +125,7 @@ def test_qt_readonly_frames_expire_and_recover(legacy_python):
         assert latency is not None and latency >= 119
         assert widget.get_display("back").get_latency_ms() is None
         with patch("time.monotonic", return_value=time.monotonic() + 0.02):
-            assert display.get_latency_ms() > latency
+            assert display.get_latency_ms() == latency
         assert display.get_resolution() == (320, 180)
         def center_pixel():
             return display.grab().toImage().pixelColor(display.rect().center()).red()
@@ -166,6 +166,59 @@ def test_qt_readonly_frames_expire_and_recover(legacy_python):
         assert "等待" in display.accessibleDescription() and display._current_frame is None
         widget.close()
     """,
+    )
+
+
+def test_display_latency_uses_paint_sample_median_and_separate_safety_time(legacy_python):
+    legacy_python(
+        "driving",
+        r"""
+        import os
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from unittest.mock import patch
+        import numpy as np
+        from PyQt6.QtWidgets import QApplication
+        from rd_driving.infrastructure.video.frame_buffer import FrameBuffer
+        from rd_driving.ui.widgets.multi_video_widget import MultiVideoWidget
+
+        class Gate:
+            def __init__(self):
+                self.captures = []
+
+            def observe(self, _id, _received, _source, *, captured_at):
+                self.captures.append(captured_at)
+
+            def invalidate(self, _reason):
+                pass
+
+        app = QApplication([])
+        cache, gate = FrameBuffer(), Gate()
+        widget = MultiVideoWidget(cache, video_gate=gate)
+        widget.show()
+        app.processEvents()
+        display = widget.get_display("front")
+        pixels = np.zeros((180, 320, 3), dtype=np.uint8)
+
+        for index, age_ms in enumerate((120, 80, 300, 60, 100, 90, 110, 40)):
+            now = 100 + index
+            with patch("time.monotonic", return_value=now):
+                cache.put(
+                    "front", pixels, received_at=now,
+                    captured_at=now - (age_ms + 20) / 1000,
+                    capture_estimate_at=now - age_ms / 1000,
+                )
+                widget.update()
+                display.repaint()
+            assert gate.captures[-1] == now - (age_ms + 20) / 1000
+
+        assert display.get_latency_ms() == 90  # median of the latest seven
+        with patch("time.monotonic", return_value=200):
+            display.repaint()
+            assert display.get_latency_ms() == 90  # no new frame, no new sample
+        widget.show_message_all("视频未连接")
+        assert display.get_latency_ms() is None
+        widget.close()
+        """,
     )
 
 

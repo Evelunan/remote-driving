@@ -518,15 +518,23 @@ class MainWindow(QMainWindow):
             low_latency_vp8=self.settings.low_latency_vp8,
         )
         generation = self.fb.begin_session()
-        receiver.on_frame(
-            lambda track_id, frame, source, captured_at=None: self.fb.put(
+
+        def frame_received(
+            track_id, frame, source, captured_at=None, capture_estimate_at=None
+        ):
+            self.fb.put(
                 track_id,
                 frame,
                 source=source,
                 generation=generation,
                 captured_at=captured_at,
-            ),
+                capture_estimate_at=capture_estimate_at,
+            )
+
+        receiver.on_frame(
+            frame_received,
             include_capture_time=True,
+            include_capture_estimate=True,
         )
 
         def invalidate(source):

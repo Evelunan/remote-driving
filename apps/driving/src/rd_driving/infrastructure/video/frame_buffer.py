@@ -17,6 +17,7 @@ class Frame:
     generation: int = 0
     source: VideoSource | None = None
     captured_at: float | None = None  # estimated in the receiver's monotonic clock
+    capture_estimate_at: float | None = None  # midpoint estimate for display only
 
     def fresh(self, max_age_s: float, *, now: float | None = None) -> bool:
         age = (time.monotonic() if now is None else now) - self.received_at
@@ -90,6 +91,7 @@ class FrameBuffer:
         received_at=None,
         source=None,
         captured_at=None,
+        capture_estimate_at=None,
     ):
         if track_id not in self.positions:
             raise ValueError("unknown camera view")
@@ -118,7 +120,8 @@ class FrameBuffer:
                 return False
             previous = self._frames[track_id]
             self._frames[track_id] = Frame(
-                previous.id + 1, readonly, received_at, generation, source, captured_at
+                previous.id + 1, readonly, received_at, generation, source,
+                captured_at, capture_estimate_at,
             )
         self._changed()
         return True

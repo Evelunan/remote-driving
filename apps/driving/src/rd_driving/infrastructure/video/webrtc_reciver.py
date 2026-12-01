@@ -73,6 +73,7 @@ class WebRTCReceiver(MediaSession):
         self._low_latency_vp8 = low_latency_vp8
         self._on_frame = None
         self._include_capture_time = False
+        self._include_capture_estimate = False
         self._on_invalidate = None
         self._views = frozenset(views)
         self._publishers = {}
@@ -80,9 +81,12 @@ class WebRTCReceiver(MediaSession):
         self.signaling.on("offer", self._on_offer)
         self.signaling.on("new_peer", self._on_new_peer)
 
-    def on_frame(self, callback, *, include_capture_time=False):
+    def on_frame(
+        self, callback, *, include_capture_time=False, include_capture_estimate=False
+    ):
         self._on_frame = callback
-        self._include_capture_time = include_capture_time
+        self._include_capture_time = include_capture_time or include_capture_estimate
+        self._include_capture_estimate = include_capture_estimate
 
     def on_invalidate(self, callback):
         self._on_invalidate = callback
@@ -168,6 +172,11 @@ class WebRTCReceiver(MediaSession):
                             if receiver is not None
                             else None
                         )
+                        capture_estimate_at = (
+                            captured_at + timing.probe_error_s
+                            if captured_at is not None
+                            else None
+                        )
                         if outage is not None and outage.needs_reconnect(
                             track.id, captured_at, time.monotonic()
                         ):
@@ -176,7 +185,12 @@ class WebRTCReceiver(MediaSession):
                             )
                             self._schedule_cleanup(peer_id, peer)
                             return
-                        self._on_frame(track.id, pixels, source, captured_at)
+                        if self._include_capture_estimate:
+                            self._on_frame(
+                                track.id, pixels, source, captured_at, capture_estimate_at
+                            )
+                        else:
+                            self._on_frame(track.id, pixels, source, captured_at)
                     else:
                         self._on_frame(track.id, pixels, source)
                 if first:
