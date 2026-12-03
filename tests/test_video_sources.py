@@ -4,6 +4,7 @@ from fractions import Fraction
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import av
 import numpy as np
 import pytest
 from aiortc.mediastreams import MediaStreamError
@@ -655,6 +656,8 @@ def test_notifications_coalesce_without_retaining_images():
         ("Windows", "video.mp4", "CAP_ANY"),
         ("Linux", "/dev/v4l/by-id/example", "CAP_V4L2"),
         ("Linux", 0, "CAP_V4L2"),
+        ("Linux", "video.mp4", "CAP_ANY"),
+        ("Linux", "rtsp://example.test/camera", "CAP_ANY"),
         ("Darwin", 0, "CAP_ANY"),
     ],
 )
@@ -717,6 +720,44 @@ def test_usb_handle_opens_at_start_and_closes_on_owner_thread(
     assert calls[0][3] == getattr(usb_camera.cv2, backend)
     assert camera.diagnostics["format"] == "MJPG"
     assert camera.get_snapshot() is None
+
+
+def test_opencv_file_uses_configured_rate(monkeypatch, tmp_path):
+    from rd_vehicle.infrastructure.cameras import read_pacer, thread_camera
+
+    path = tmp_path / "playback.mp4"
+    with av.open(str(path), mode="w") as output:
+        stream = output.add_stream("mpeg4", rate=24)
+        stream.width, stream.height = 32, 24
+        stream.pix_fmt = "yuv420p"
+        for shade in [0, 32, 64, 96]:
+            pixels = np.full((24, 32, 3), shade, dtype=np.uint8)
+            output.mux(stream.encode(VideoFrame.from_ndarray(pixels, format="bgr24")))
+        output.mux(stream.encode())
+
+    camera = _create_camera(CameraSettings(source=str(path), fps=12))
+    elapsed = 0.0
+    timestamps = []
+
+    def wait(delay):
+        nonlocal elapsed
+        elapsed += delay
+
+    def on_change():
+        snapshot = camera.get_snapshot()
+        if snapshot is not None:
+            timestamps.append(snapshot.captured_at)
+
+    clock = SimpleNamespace(perf_counter=lambda: elapsed, monotonic=lambda: elapsed)
+    monkeypatch.setattr(thread_camera, "time", clock)
+    monkeypatch.setattr(read_pacer, "time", clock)
+    camera._stop = SimpleNamespace(is_set=lambda: elapsed >= 1, wait=wait)
+    camera.set_on_frame(on_change)
+    camera._run()
+
+    assert camera.failure is None
+    assert camera.diagnostics["reported_fps"] == pytest.approx(24)
+    assert timestamps == pytest.approx([0, 1 / 12, 2 / 12, 3 / 12])
 
 
 def test_directshow_applies_mjpg_dimensions_after_setting_rate(monkeypatch):

@@ -30,11 +30,13 @@ class USBCamera(ThreadCamera):
 
     def _open(self):
         # Opening occurs at start, after the full configuration is validated.
-        backend = cv2.CAP_V4L2 if platform.system() == "Linux" else cv2.CAP_ANY
+        system = platform.system()
+        backend = cv2.CAP_ANY
+        if system == "Linux" and self._live_device:
+            backend = cv2.CAP_V4L2
         # CAP_ANY may select MSMF, whose device initialization can exceed the
-        # bounded open deadline on Windows. DirectShow supports numeric devices;
-        # keep file/URL sources on automatic backend selection.
-        if platform.system() == "Windows" and isinstance(self.camera_id, int):
+        # bounded open deadline on Windows.
+        elif system == "Windows" and isinstance(self.camera_id, int):
             backend = cv2.CAP_DSHOW
         source = self.camera_id
         if isinstance(source, str) and not source.startswith("/dev/"):
