@@ -55,7 +55,7 @@ class USBCamera(ThreadCamera):
                 backend_name,
             )
             raise RuntimeError("cannot open configured camera")
-        self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        buffer_accepted = self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         mjpg = cv2.VideoWriter.fourcc(*"MJPG")
         if backend == cv2.CAP_DSHOW:
             # OpenCV's DirectShow FPS setter can rebuild the graph without the
@@ -90,6 +90,10 @@ class USBCamera(ThreadCamera):
             "fourcc": fourcc,
             "format": format_name,
             "target_fps": self.fps,
+            "buffer_requested": 1,
+            "buffer_set_returned": buffer_accepted,
+            "buffer_reported": self.cap.get(cv2.CAP_PROP_BUFFERSIZE),
+            "driver_timestamp": "unavailable",
         }
         logger.info(
             "Camera %s opened: source=%s negotiated=%s",

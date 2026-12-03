@@ -109,7 +109,12 @@ class EncodingPool:
         # Frozen/slow cameras never occupy a worker slot. Once a slot is free,
         # re-read the latest capture, so waiters don't queue old AV frames.
         await track.wait_ready()
+        trace = track.sender_trace
+        if trace is not None:
+            slot_start = time.monotonic_ns()
         async with self._slots:
+            if trace is not None:
+                trace.slot_wait_us = (time.monotonic_ns() - slot_start) // 1000
             if self._closed:
                 raise MediaStreamError("encoding pool closed")
             frame = track.recv_if_ready()
@@ -121,7 +126,8 @@ class EncodingPool:
             encoder = sender._RTCRtpSender__encoder
             force_keyframe = sender._RTCRtpSender__force_keyframe
             sender._RTCRtpSender__force_keyframe = False
-            job = asyncio.get_running_loop().run_in_executor(
+            submitter = trace if trace is not None else asyncio.get_running_loop()
+            job = submitter.run_in_executor(
                 self._executor, encoder.encode, frame, force_keyframe
             )
             self._jobs.add(job)

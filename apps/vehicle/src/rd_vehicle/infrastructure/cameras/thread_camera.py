@@ -2,12 +2,14 @@
 
 import logging
 import math
+import os
 import threading
 import time
 
 from rd_vehicle.interfaces import ICamera
 
 from .buffer import CaptureBuffer
+from .capture_trace import CaptureTrace
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +28,8 @@ class ThreadCamera(ICamera):
         self._stop = threading.Event()
         self._ready = threading.Event()
         self._failure = None
+        self._open_number = 0
+        self._trace = None
 
     def start_capture(self):
         if self._thread is not None and self._thread.is_alive():
@@ -93,8 +97,22 @@ class ThreadCamera(ICamera):
     def _run(self):
         stage = "open"
         receiving = None
+        self._open_number += 1
+        self._trace = (
+            CaptureTrace(self.camera_name, self._open_number)
+            if os.environ.get("RD_VIDEO_TRACE") == "1"
+            else None
+        )
         try:
             self._open()
+            if self._trace is not None:
+                logger.info(
+                    "Camera %s trace open=%d read_clock=time.monotonic "
+                    "read_event=read_return driver_pts_clock=unverified negotiated=%s",
+                    self.camera_name,
+                    self._open_number,
+                    self.diagnostics,
+                )
             stage = "capture"
             self._ready.set()
             period = 1 / self.fps
@@ -121,6 +139,10 @@ class ThreadCamera(ICamera):
                         receiving = True
                     self.buffer.publish_owned(frame, captured_at=captured_at)
                     sample_frames += 1
+                    if self._trace is not None:
+                        self._trace.read(self.buffer.sequence, captured_at)
+                if self._trace is not None:
+                    self._trace.flush(captured_at)
                 # Keep short timer overruns from accumulating across reads. A
                 # blocked driver consumes its slot; discard any missed periods.
                 now = time.perf_counter()
@@ -147,6 +169,8 @@ class ThreadCamera(ICamera):
                 "Camera %s %s failed (%s)", self.camera_name, stage, type(exc).__name__
             )
         finally:
+            if self._trace is not None:
+                self._trace.flush(time.monotonic(), force=True)
             try:
                 # Only the owner thread closes a capture handle; never race read.
                 self._close()

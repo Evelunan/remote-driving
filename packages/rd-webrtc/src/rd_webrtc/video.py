@@ -118,6 +118,7 @@ class VideoFrameTrack(VideoStreamTrack):
         self._next_send = 0.0
         self.capture_origin = None
         self._last_pts = -1
+        self.sender_trace = None
 
     def _fresh_image(self, now):
         image = self.source.latest

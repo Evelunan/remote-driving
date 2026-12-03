@@ -101,10 +101,14 @@ class PyAVCamera(ThreadCamera):
             "width": first.width,
             "height": first.height,
             "reported_fps": float(rate) if rate is not None else None,
-            "format": "MJPG",
+            "format": getattr(getattr(stream, "codec_context", None), "name", None),
             "decoded_format": first.format.name,
             "output_pixel_format": self.pixel_format,
             "target_fps": self.fps,
+            "buffer_setting": "FFmpeg/V4L2 default; driver depth unknown",
+            "driver_timestamp": "decoded AVFrame.pts in AVFrame.time_base seconds",
+            "driver_event": "FFmpeg presentation timestamp; sensor capture event unknown",
+            "driver_epoch": "unknown",
         }
         logger.info(
             "Camera %s opened: source=%s negotiated=%s",
@@ -124,6 +128,8 @@ class PyAVCamera(ThreadCamera):
         return self._capture_pixels(frame)
 
     def _capture_pixels(self, frame):
+        if self._trace is not None:
+            self._trace.decoded(frame)
         if self.pixel_format == "bgr24":
             return frame.to_ndarray(format="bgr24")
         if frame.width % 2 or frame.height % 2:

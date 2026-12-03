@@ -1,5 +1,7 @@
 """Vehicle video publisher with per-peer subscriptions and authenticated signaling."""
 
+import os
+
 from rd_core.async_compat import async_timeout
 from rd_webrtc.session import MediaSession
 from rd_webrtc.video_timing import PublisherTiming
@@ -24,6 +26,7 @@ class WebRTCStreamer(MediaSession):
         self.track_manager = TrackManager()
         self.encoding = {}
         self.encoding_pool = None
+        self.trace_enabled = os.environ.get("RD_VIDEO_TRACE") == "1"
         self._viewers = set()
         self._on_viewers_changed = on_viewers_changed
         if encoder_workers is not None:
@@ -42,6 +45,10 @@ class WebRTCStreamer(MediaSession):
                 encoding_pool=self.encoding_pool,
                 encoding=self.encoding.get(track.id),
             )
+            if self.trace_enabled:
+                from rd_webrtc.sender_trace import SenderTrace
+
+                SenderTrace(sender, track, peer_id).bind()
             timing.bind(sender, track)
         return peer
 
