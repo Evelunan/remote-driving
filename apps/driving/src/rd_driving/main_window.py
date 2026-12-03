@@ -113,7 +113,6 @@ class MainWindow(QMainWindow):
         self._login_data = {}
         if session_id is not None and room:
             self._login_data = {"session_id": session_id, "room": room}
-        logger.info(self._login_data)
         self._setup_ui()
 
         # 如果有 session_id，直接进入主控制页面
@@ -298,7 +297,6 @@ class MainWindow(QMainWindow):
 
     def _on_login_success(self, data: dict):
         """登录成功，切换到控制页面"""
-        logger.info(f"登录成功: {data}")
         self._login_data = data
         try:
             selected = replace(
@@ -308,6 +306,7 @@ class MainWindow(QMainWindow):
         except (KeyError, TypeError, ValueError):
             self._login_page._show_error("会话或房间参数无效")
             return
+        logger.info("驾驶端会话参数已通过校验")
         self._session_id, self._room = selected.session, selected.room
         self._switch_to_control_page()
 
