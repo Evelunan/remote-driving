@@ -14,11 +14,15 @@ class USBCamera(ThreadCamera):
     def __init__(
         self, camera_id: int | str, camera_name="", height=None, width=None, fps=None
     ):
+        live_device = isinstance(camera_id, int) or (
+            isinstance(camera_id, str) and camera_id.startswith("/dev/")
+        )
         super().__init__(
             640 if width is None else width,
             480 if height is None else height,
             30 if fps is None else fps,
             camera_name,
+            pace_reads=not live_device,
         )
         self.camera_id = camera_id
         self.cap = None
@@ -90,6 +94,7 @@ class USBCamera(ThreadCamera):
             "fourcc": fourcc,
             "format": format_name,
             "target_fps": self.fps,
+            "read_pacing": "software" if self._pace_reads else "device",
             "buffer_requested": 1,
             "buffer_set_returned": buffer_accepted,
             "buffer_reported": self.cap.get(cv2.CAP_PROP_BUFFERSIZE),

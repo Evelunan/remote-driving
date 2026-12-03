@@ -1,4 +1,4 @@
-"""Capture thread ownership shared by synthetic and OpenCV cameras."""
+"""Capture thread ownership shared by physical and synthetic cameras."""
 
 import logging
 import math
@@ -164,6 +164,9 @@ class ThreadCamera(ICamera):
                     # A blocked driver consumes its slot. Discard missed periods.
                     next_read = max(next_read + period, now)
                     self._stop.wait(next_read - now)
+                elif frame is None:
+                    # A failed grab can return immediately while the device is unavailable.
+                    self._stop.wait(period)
         except Exception as exc:  # noqa: BLE001 - capture failure crosses thread boundary
             self._failure = exc
             logger.error(

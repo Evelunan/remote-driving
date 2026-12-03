@@ -284,17 +284,25 @@ class LocalPublisher:
         self.tracks.invalidate(name)
 
 
-@pytest.mark.parametrize("device_pacing,expected_waits", [(None, 3), ("1", 0)])
-def test_pyav_capture_can_follow_the_device_clock(monkeypatch, device_pacing, expected_waits):
+@pytest.mark.parametrize(
+    "backend,source,expected_waits",
+    [
+        ("pyav", "/dev/video0", 0),
+        ("opencv", "/dev/v4l/by-id/camera", 1),
+        ("opencv", 0, 1),
+        ("opencv", "video.mp4", 4),
+    ],
+)
+def test_camera_source_paces_only_playback_and_empty_reads(monkeypatch, backend, source, expected_waits):
     from rd_vehicle.infrastructure.cameras import pyav_camera
 
     monkeypatch.delenv("RD_PYAV_DEVICE_PACING", raising=False)
-    if device_pacing is not None:
-        monkeypatch.setenv("RD_PYAV_DEVICE_PACING", device_pacing)
     monkeypatch.setattr(pyav_camera.platform, "system", lambda: "Linux")
-    camera = _create_camera(CameraSettings(source="/dev/video0", capture_backend="pyav"))
+    camera = _create_camera(CameraSettings(source=source, capture_backend=backend))
+    frames = [np.zeros((24, 32, 3), np.uint8) for _ in range(3)]
+    reads = iter(frames if backend == "pyav" else [None, *frames])
     camera._open = lambda: None
-    camera._read = lambda: np.zeros((24, 32, 3), np.uint8)
+    camera._read = lambda: next(reads)
     waits = []
     camera._stop = SimpleNamespace(
         is_set=lambda: camera.get_frame_count() >= 3,
