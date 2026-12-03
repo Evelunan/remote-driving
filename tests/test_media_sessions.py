@@ -74,7 +74,9 @@ async def test_repeated_decoded_pts_is_not_new_picture_evidence():
         await receiver.close()
 
 
-@pytest.mark.parametrize("budgeted,decode_mode", [(False, "stock"), (True, "latest")])
+@pytest.mark.parametrize(
+    "budgeted,decode_mode", [(False, "stock"), (True, "latest"), (True, "bounded")]
+)
 def test_actual_authenticated_media_clients_reconnect_and_own_all_tasks(
     runtime_factory, local_tls, monkeypatch, budgeted, decode_mode, caplog
 ):

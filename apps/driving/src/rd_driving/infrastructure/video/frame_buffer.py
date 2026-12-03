@@ -128,11 +128,13 @@ class FrameBuffer:
         self._changed()
         return True
 
-    def invalidate_source(self, source, *, generation):
+    def invalidate_source(self, source, *, generation, view=None):
         with self._lock:
             if generation != self._generation:
                 return False
-            for name, frame in self._frames.items():
+            views = self.positions if view is None else (view,)
+            for name in views:
+                frame = self._frames[name]
                 if frame.source == source:
                     self._frames[name] = Frame(id=frame.id + 1, generation=generation)
         self._changed()

@@ -19,8 +19,8 @@ def monotonic_us():
 
 
 class ObservedInput(queue.Queue):
-    def __init__(self, trace):
-        super().__init__()
+    def __init__(self, trace, maxsize=0):
+        super().__init__(maxsize=maxsize)
         self.trace = trace
         self.peak = 0
 
@@ -111,6 +111,7 @@ class ReceiverTrace:
         self.assembled = []
         self.decode_samples = []
         self.consumed = []
+        self.recovery_events = []
         self.pending = OrderedDict()
         self.pending_peak = 0
         self.input = ObservedInput(self)
@@ -209,6 +210,7 @@ class ReceiverTrace:
             "assembled": self.assembled,
             "decoded": decoded,
             "consumed": self.consumed,
+            "recovery_events": self.recovery_events,
             "input": self.input.stats(now),
             "pending": pending_stats,
             "notifications": notice_stats,
@@ -217,3 +219,4 @@ class ReceiverTrace:
         self.base = now
         self.assembled.clear()
         self.consumed.clear()
+        self.recovery_events.clear()

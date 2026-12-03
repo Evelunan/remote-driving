@@ -570,6 +570,8 @@ class MainWindow(QMainWindow):
             video_policy=self.settings.video,
             low_latency_vp8=self.settings.low_latency_vp8,
             video_decode_mode=self.settings.video_decode_mode,
+            video_decode_queue_frames=self.settings.video_decode_queue_frames,
+            video_decode_max_wait_ms=self.settings.video_decode_max_wait_ms,
         )
         generation = self.fb.begin_session()
 
@@ -599,6 +601,13 @@ class MainWindow(QMainWindow):
                 self.video_gate.invalidate("publisher_disconnected", source=source)
 
         receiver.on_invalidate(invalidate)
+
+        def on_overload(view, source):
+            if self.fb.invalidate_source(source, generation=generation, view=view):
+                if view == self.settings.video.primary_view:
+                    self.video_gate.invalidate("picture_unavailable", source=source)
+
+        receiver.on_overload(on_overload)
 
         worker = WebRTCReceiverThread(receiver)
 

@@ -559,11 +559,17 @@ class DrivingSettings:
     ui: UISettings = field(default_factory=UISettings)
     video: VideoSafetySettings = field(default_factory=VideoSafetySettings)
     low_latency_vp8: bool = False
-    video_decode_mode: Literal["stock", "latest"] = "stock"
+    video_decode_mode: Literal["stock", "latest", "bounded"] = "stock"
+    video_decode_queue_frames: int = 4
+    video_decode_max_wait_ms: int = 120
     feedback: DrivingFeedbackSettings = field(default_factory=DrivingFeedbackSettings)
 
     def validate(self):
         validate_client(self)
+        if not 1 <= self.video_decode_queue_frames <= 128:
+            raise ValueError("video_decode_queue_frames must be between 1 and 128")
+        if not 1 <= self.video_decode_max_wait_ms <= 5000:
+            raise ValueError("video_decode_max_wait_ms must be between 1 and 5000")
 
 
 def validate_client(settings):

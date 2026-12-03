@@ -6,11 +6,14 @@ import time
 from aiortc import RTCSessionDescription
 from aiortc.mediastreams import MediaStreamError
 from rd_core.async_compat import async_timeout
+from rd_core.logging import get_logger
 from rd_core.settings import VideoSafetySettings
 from rd_core.video_safety import VideoSource
 from rd_webrtc.receiver_trace import ReceiverTrace, monotonic_us
 from rd_webrtc.session import MediaSession
 from rd_webrtc.video_timing import ReceiverTiming
+
+logger = get_logger(__name__)
 
 
 class VideoStatus:
@@ -70,17 +73,21 @@ class WebRTCReceiver(MediaSession):
         video_policy=None,
         low_latency_vp8=False,
         video_decode_mode="stock",
+        video_decode_queue_frames=4,
+        video_decode_max_wait_ms=120,
     ):
         super().__init__(room, network, credentials)
         self._video_policy = video_policy or VideoSafetySettings()
         self._low_latency_vp8 = low_latency_vp8
         self._video_decode_mode = video_decode_mode
+        self._video_decode_limits = video_decode_queue_frames, video_decode_max_wait_ms
         self._on_frame = None
         self._include_capture_time = False
         self._include_capture_estimate = False
         self._include_trace = False
         self.trace_enabled = os.environ.get("RD_VIDEO_TRACE") == "1"
         self._on_invalidate = None
+        self._on_overload = None
         self._views = frozenset(views)
         self._publishers = {}
         self._track_ids = {}
@@ -98,6 +105,9 @@ class WebRTCReceiver(MediaSession):
 
     def on_invalidate(self, callback):
         self._on_invalidate = callback
+
+    def on_overload(self, callback):
+        self._on_overload = callback
 
     async def _on_joined(self, data):
         self._publishers = {
@@ -138,25 +148,39 @@ class WebRTCReceiver(MediaSession):
                 self._schedule_cleanup(peer_id, peer)
                 return
             trace = None
-            latest = self._video_decode_mode == "latest"
+            latest = self._video_decode_mode != "stock"
+            bounded = self._video_decode_mode == "bounded"
+            vp8 = False
             if self._low_latency_vp8 or self.trace_enabled or latest:
                 transceiver = next(
                     t for t in peer.pc.getTransceivers() if t.receiver.track is track
                 )
-            if self._low_latency_vp8:
+            if self._low_latency_vp8 or bounded:
                 from rd_webrtc.vp8_jitter import enable_low_latency_vp8
 
-                enable_low_latency_vp8(transceiver)
+                vp8 = enable_low_latency_vp8(transceiver)
+            if bounded and not vp8:
+                logger.warning("Video view=%s uses latest decode mode because VP8 was not negotiated", track.id)
             if self.trace_enabled or latest:
                 trace = ReceiverTrace(
                     transceiver.receiver, self.my_id, emit=self.trace_enabled,
-                    mode=self._video_decode_mode,
+                    mode="latest" if bounded and not vp8 else self._video_decode_mode,
                 )
+                decoder = None
                 if latest:
                     from rd_webrtc.receive_decoder import LatestDecoder
 
-                    LatestDecoder(trace).bind()
+                    def invalidate_view():
+                        if self._on_overload is not None and self._current(peer_id, peer):
+                            self._on_overload(track.id, self._publishers[peer_id])
+
+                    decoder = LatestDecoder(
+                        trace, input_limit=self._video_decode_limits if bounded and vp8 else None,
+                        invalidate=invalidate_view,
+                    )
                 trace.bind()
+                if decoder is not None:
+                    decoder.bind()
             self._track_ids[peer].add(track.id)
             self._spawn_peer_task(
                 peer_id, peer, self._recv_track(peer_id, peer, track, timing, outage, trace)

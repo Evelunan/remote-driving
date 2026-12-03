@@ -85,3 +85,5 @@ def enable_low_latency_vp8(transceiver):
         receiver._RTCRtpReceiver__jitter_buffer = Vp8JitterBuffer(
             original.capacity, payload_types
         )
+        return True
+    return False
