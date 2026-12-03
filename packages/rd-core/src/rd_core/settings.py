@@ -559,6 +559,7 @@ class DrivingSettings:
     ui: UISettings = field(default_factory=UISettings)
     video: VideoSafetySettings = field(default_factory=VideoSafetySettings)
     low_latency_vp8: bool = False
+    video_decode_mode: Literal["stock", "latest"] = "stock"
     feedback: DrivingFeedbackSettings = field(default_factory=DrivingFeedbackSettings)
 
     def validate(self):

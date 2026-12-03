@@ -46,10 +46,16 @@ class ObservedInput(queue.Queue):
             peak, self.peak = self.peak, size
             return [size, peak, now - stamp]
 
+    def close(self):
+        with self.not_empty:
+            self.queue.clear()
+            self.queue.append(None)
+            self.not_empty.notify()
+
 
 class ObservedOutput(asyncio.Queue):
-    def __init__(self, trace):
-        super().__init__()
+    def __init__(self, trace, maxsize=0):
+        super().__init__(maxsize=maxsize)
         self.trace = trace
         self.peak = 0
 
@@ -79,16 +85,25 @@ class ObservedOutput(asyncio.Queue):
         peak, self.peak = self.peak, size
         return [size, peak, now - stamp]
 
+    def pending_stats(self, now):
+        pending = len(self.trace.pending)
+        oldest = next(iter(self.trace.pending.values()), now)
+        stats = [pending, self.trace.pending_peak, max(0, now - oldest)]
+        self.trace.pending_peak = pending
+        return stats, stats
+
 
 class ReceiverTrace:
     """One trace per track. Only frame metadata crosses threads."""
 
-    def __init__(self, receiver, viewer_id):
+    def __init__(self, receiver, viewer_id, *, emit=True, mode="stock"):
         if __version__ != "1.14.0":
             raise RuntimeError("review the video receiver trace for this aiortc version")
         self.receiver = receiver
         self.track = receiver.track
         self.generation = hashlib.sha256(viewer_id.encode()).hexdigest()[:16]
+        self.emit = emit
+        self.mode = mode
         self.lock = threading.Lock()
         self.arrivals = OrderedDict()
         self.decoding = OrderedDict()
@@ -127,7 +142,8 @@ class ReceiverTrace:
                 ssrc, first_at = self.arrivals.pop(frame.timestamp, (None, None))
                 assembled_at = monotonic_us()
                 frame.rd_sample = (ssrc, frame.timestamp, first_at, assembled_at)
-                self.assembled.append(frame.rd_sample)
+                if self.emit:
+                    self.assembled.append(frame.rd_sample)
             return loss, frame
 
         async def on_pli(ssrc):
@@ -145,7 +161,8 @@ class ReceiverTrace:
         jitter.add = on_jitter
         track._queue = self.output
         track.recv = on_recv
-        self.timer = asyncio.get_running_loop().call_later(1, self.tick)
+        if self.emit:
+            self.timer = asyncio.get_running_loop().call_later(1, self.tick)
 
     def decode_start(self, frame):
         sample = frame.rd_sample[:2] + (frame.rd_queued, monotonic_us())
@@ -155,8 +172,9 @@ class ReceiverTrace:
 
     def decoded(self, frame):
         sample = self.decoding.pop(frame.pts, (None, None, None, None)) + (monotonic_us(),)
-        with self.lock:
-            self.decode_samples.append(sample)
+        if self.emit:
+            with self.lock:
+                self.decode_samples.append(sample)
         return sample
 
     def consume(self, converted_at, published_at, estimate, probe_error):
@@ -170,32 +188,32 @@ class ReceiverTrace:
         self.timer = asyncio.get_running_loop().call_later(1, self.tick)
 
     def stop(self):
-        self.timer.cancel()
-        self.flush()
+        if self.timer is not None:
+            self.timer.cancel()
+            self.flush()
 
     def flush(self):
         now = monotonic_us()
         with self.lock:
             decoded, self.decode_samples = self.decode_samples, []
-            pending = len(self.pending)
-            oldest = next(iter(self.pending.values()), now)
-            pending_stats = [pending, self.pending_peak, max(0, now - oldest)]
-            self.pending_peak = pending
+            pending_stats, notice_stats = self.output.pending_stats(now)
+            counts = dict(self.counts)
+            self.counts.clear()
         logger.info("video_rx %s", json.dumps({
             "view": self.track.id,
             "generation": self.generation,
             "base_us": self.base,
             "end_us": now,
-            **self.counts,
+            "mode": self.mode,
+            **counts,
             "assembled": self.assembled,
             "decoded": decoded,
             "consumed": self.consumed,
             "input": self.input.stats(now),
             "pending": pending_stats,
-            "notifications": pending_stats,
+            "notifications": notice_stats,
             "track": self.output.stats(now),
         }, separators=(",", ":")))
         self.base = now
-        self.counts.clear()
         self.assembled.clear()
         self.consumed.clear()

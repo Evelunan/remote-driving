@@ -74,19 +74,19 @@ async def test_repeated_decoded_pts_is_not_new_picture_evidence():
         await receiver.close()
 
 
-@pytest.mark.parametrize("budgeted", [False, True])
+@pytest.mark.parametrize("budgeted,decode_mode", [(False, "stock"), (True, "latest")])
 def test_actual_authenticated_media_clients_reconnect_and_own_all_tasks(
-    runtime_factory, local_tls, monkeypatch, budgeted, caplog
+    runtime_factory, local_tls, monkeypatch, budgeted, decode_mode, caplog
 ):
     factory = asyncio.SelectorEventLoop if sys.platform == "win32" else None
     with Runner(loop_factory=factory) as runner:
         runner.run(
-            _check_media_recovery(runtime_factory, local_tls, monkeypatch, budgeted, caplog)
+            _check_media_recovery(runtime_factory, local_tls, monkeypatch, budgeted, decode_mode, caplog)
         )
 
 
 async def _check_media_recovery(
-    runtime_factory, local_tls, monkeypatch, budgeted, caplog
+    runtime_factory, local_tls, monkeypatch, budgeted, decode_mode, caplog
 ):
     import aioice.ice
 
@@ -126,7 +126,9 @@ async def _check_media_recovery(
         session=42,
         encoder_workers=1 if budgeted else None,
     )
-    driver = WebRTCReceiver("video", network, CredentialSettings("TEST_DRIVER"))
+    driver = WebRTCReceiver(
+        "video", network, CredentialSettings("TEST_DRIVER"), video_decode_mode=decode_mode
+    )
     viewer = WebRTCReceiver("video", network, CredentialSettings("TEST_VIEWER"))
     manager = MultiCameraManager(publisher)
     camera = TestCamera(width=96, height=64, fps=30, name="front")

@@ -69,10 +69,12 @@ class WebRTCReceiver(MediaSession):
         views=("front", "back", "left", "right"),
         video_policy=None,
         low_latency_vp8=False,
+        video_decode_mode="stock",
     ):
         super().__init__(room, network, credentials)
         self._video_policy = video_policy or VideoSafetySettings()
         self._low_latency_vp8 = low_latency_vp8
+        self._video_decode_mode = video_decode_mode
         self._on_frame = None
         self._include_capture_time = False
         self._include_capture_estimate = False
@@ -136,7 +138,8 @@ class WebRTCReceiver(MediaSession):
                 self._schedule_cleanup(peer_id, peer)
                 return
             trace = None
-            if self._low_latency_vp8 or self.trace_enabled:
+            latest = self._video_decode_mode == "latest"
+            if self._low_latency_vp8 or self.trace_enabled or latest:
                 transceiver = next(
                     t for t in peer.pc.getTransceivers() if t.receiver.track is track
                 )
@@ -144,8 +147,15 @@ class WebRTCReceiver(MediaSession):
                 from rd_webrtc.vp8_jitter import enable_low_latency_vp8
 
                 enable_low_latency_vp8(transceiver)
-            if self.trace_enabled:
-                trace = ReceiverTrace(transceiver.receiver, self.my_id)
+            if self.trace_enabled or latest:
+                trace = ReceiverTrace(
+                    transceiver.receiver, self.my_id, emit=self.trace_enabled,
+                    mode=self._video_decode_mode,
+                )
+                if latest:
+                    from rd_webrtc.receive_decoder import LatestDecoder
+
+                    LatestDecoder(trace).bind()
                 trace.bind()
             self._track_ids[peer].add(track.id)
             self._spawn_peer_task(
@@ -156,6 +166,8 @@ class WebRTCReceiver(MediaSession):
 
     async def _recv_track(self, peer_id, peer, track, timing=None, outage=None, trace=None):
         first = True
+        if trace is not None and not trace.emit:
+            trace = None
         last_pts = None
         receiver = (
             next((r for r in peer.pc.getReceivers() if r.track is track), None)

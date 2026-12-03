@@ -569,6 +569,7 @@ class MainWindow(QMainWindow):
             self._room, self.settings.network, self.settings.credentials,
             video_policy=self.settings.video,
             low_latency_vp8=self.settings.low_latency_vp8,
+            video_decode_mode=self.settings.video_decode_mode,
         )
         generation = self.fb.begin_session()
 
