@@ -15,13 +15,14 @@ logger = logging.getLogger(__name__)
 
 
 class ThreadCamera(ICamera):
-    def __init__(self, width, height, fps, name, *, pixel_format="bgr24"):
+    def __init__(self, width, height, fps, name, *, pixel_format="bgr24", pace_reads=True):
         if type(width) is not int or type(height) is not int or min(width, height) <= 0:
             raise ValueError("invalid camera dimensions")
         if not math.isfinite(fps) or not 0 < fps <= 240:
             raise ValueError("invalid camera FPS")
         self.width, self.height, self.fps = width, height, fps
         self.camera_name = name
+        self._pace_reads = pace_reads
         self.buffer = CaptureBuffer(pixel_format)
         self.diagnostics = {}
         self._thread = None
@@ -143,8 +144,6 @@ class ThreadCamera(ICamera):
                         self._trace.read(self.buffer.sequence, captured_at)
                 if self._trace is not None:
                     self._trace.flush(captured_at)
-                # Keep short timer overruns from accumulating across reads. A
-                # blocked driver consumes its slot; discard any missed periods.
                 now = time.perf_counter()
                 elapsed = now - sample_start
                 if elapsed >= 10:
@@ -161,8 +160,10 @@ class ThreadCamera(ICamera):
                     )
                     sample_log_level = logging.DEBUG
                     sample_start, sample_frames, read_seconds = now, 0, 0.0
-                next_read = max(next_read + period, now)
-                self._stop.wait(next_read - now)
+                if self._pace_reads:
+                    # A blocked driver consumes its slot. Discard missed periods.
+                    next_read = max(next_read + period, now)
+                    self._stop.wait(next_read - now)
         except Exception as exc:  # noqa: BLE001 - capture failure crosses thread boundary
             self._failure = exc
             logger.error(

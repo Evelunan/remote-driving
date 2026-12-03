@@ -1,6 +1,7 @@
 """Low-latency Linux V4L2 capture through PyAV / FFmpeg."""
 
 import logging
+import os
 import platform
 
 import av
@@ -37,6 +38,7 @@ class PyAVCamera(ThreadCamera):
             30 if fps is None else fps,
             camera_name,
             pixel_format=pixel_format,
+            pace_reads=os.environ.get("RD_PYAV_DEVICE_PACING") != "1",
         )
         self.camera_id = camera_id
         self.pixel_format = pixel_format
@@ -105,6 +107,7 @@ class PyAVCamera(ThreadCamera):
             "decoded_format": first.format.name,
             "output_pixel_format": self.pixel_format,
             "target_fps": self.fps,
+            "read_pacing": "software" if self._pace_reads else "device",
             "buffer_setting": "FFmpeg/V4L2 default; driver depth unknown",
             "driver_timestamp": "decoded AVFrame.pts in AVFrame.time_base seconds",
             "driver_event": "FFmpeg presentation timestamp; sensor capture event unknown",

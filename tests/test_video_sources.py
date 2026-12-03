@@ -284,6 +284,30 @@ class LocalPublisher:
         self.tracks.invalidate(name)
 
 
+@pytest.mark.parametrize("device_pacing,expected_waits", [(None, 3), ("1", 0)])
+def test_pyav_capture_can_follow_the_device_clock(monkeypatch, device_pacing, expected_waits):
+    from rd_vehicle.infrastructure.cameras import pyav_camera
+
+    monkeypatch.delenv("RD_PYAV_DEVICE_PACING", raising=False)
+    if device_pacing is not None:
+        monkeypatch.setenv("RD_PYAV_DEVICE_PACING", device_pacing)
+    monkeypatch.setattr(pyav_camera.platform, "system", lambda: "Linux")
+    camera = _create_camera(CameraSettings(source="/dev/video0", capture_backend="pyav"))
+    camera._open = lambda: None
+    camera._read = lambda: np.zeros((24, 32, 3), np.uint8)
+    waits = []
+    camera._stop = SimpleNamespace(
+        is_set=lambda: camera.get_frame_count() >= 3,
+        wait=waits.append,
+    )
+
+    camera._run()
+
+    assert camera.failure is None
+    assert camera.get_frame_count() == 3
+    assert len(waits) == expected_waits
+
+
 @pytest.mark.parametrize(
     ("level", "sample_levels"), [("INFO", ["INFO"]), ("DEBUG", ["INFO", "DEBUG"])]
 )
