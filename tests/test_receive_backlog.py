@@ -132,8 +132,10 @@ async def check_vp8_recovery(runtime_factory, local_tls, monkeypatch, caplog):
     release = threading.Event()
     release.set()
     pli_attempts = []
+    lost_keyframes = []
     native_decoder = receive_decoder.get_decoder
     send_rtcp = RTCRtpReceiver._send_rtcp
+    enqueue = receive_decoder.BoundedInput.put
 
     def get_decoder(codec):
         decoder = native_decoder(codec)
@@ -157,8 +159,22 @@ async def check_vp8_recovery(runtime_factory, local_tls, monkeypatch, caplog):
                 return
         await send_rtcp(receiver, packet)
 
+    def drop_first_requested_keyframe(queue, item):
+        _, encoded = item
+        if (
+            queue.trace.track.id == "front"
+            and queue.waiting
+            and pli_attempts
+            and not lost_keyframes
+            and receive_decoder._vp8_keyframe(encoded.data)
+        ):
+            lost_keyframes.append(encoded.rd_sample[1])
+            return
+        enqueue(queue, item)
+
     monkeypatch.setattr(receive_decoder, "get_decoder", get_decoder)
     monkeypatch.setattr(RTCRtpReceiver, "_send_rtcp", drop_first_pli)
+    monkeypatch.setattr(receive_decoder.BoundedInput, "put", drop_first_requested_keyframe)
     app = QApplication.instance() or QApplication([])
     buffer = FrameBuffer()
     generation = buffer.begin_session()
@@ -223,12 +239,21 @@ async def check_vp8_recovery(runtime_factory, local_tls, monkeypatch, caplog):
         _, captured, shown = painted["front"][closure_sample]
         assert captured is not None and 0 <= shown - captured < 0.3
         assert shown - released_at < 1
+        assert len(lost_keyframes) == 1
+        assert len(pli_attempts) >= 3
+        await until(lambda: time.monotonic() >= shown + 0.5)
+        for view, samples in painted.items():
+            during = [sample[2] for sample in samples if shown <= sample[2] < shown + 0.5]
+            assert len(during) >= 4, view
+            edges = [shown, *during, shown + 0.5]
+            assert max(b - a for a, b in zip(edges, edges[1:])) < 0.5
         assert next(iter(receiver.peers.values())) is connection
 
         stall.clear()
         release.clear()
+        previous_pli = len(pli_attempts)
         await until(stall.is_set)
-        await until(lambda: len(pli_attempts) >= 3)
+        await until(lambda: len(pli_attempts) > previous_pli)
         closing = asyncio.create_task(receiver.close())
         await asyncio.sleep(0.04)
         assert not closing.done()  # Native decoder is still running; the loop is live.
