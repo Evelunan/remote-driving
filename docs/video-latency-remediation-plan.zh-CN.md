@@ -71,3 +71,97 @@ RTP 回调使用非阻塞入队。达到容量或帧龄上限时立即进入该�
 5. 完成目标设备 30 分钟四路运行验收并记录结果。
 
 每个里程碑分别运行对应的单元/集成回归，确认通过后独立提交。性能结论以目标设备的实测报告为准，本机合成视频测试用于可重复回归，不替代现场验收。
+
+## 现场采集
+
+三台主机使用同一提交与依赖锁。保留各自实际运行的 LAN YAML 和覆盖项。凭据沿用部署环境注入，采集归档只保存脱敏后的生效配置。先跑 `stock` 至少 30 分钟，保留现场配置原有的 `low_latency_vp8=true`。第二轮只把驾驶端的 `video_decode_mode` 切换为 `bounded`。需要隔离解码后投递的贡献时，可再用 `latest` 做一轮。默认模式为 `stock`，现场可以从原队列行为开始采样。
+
+| 模式 | 接收策略 |
+| --- | --- |
+| `stock` | 沿用 aiortc 输入和输出队列，可独立开启观测 |
+| `latest` | 每路保留一份解码线程待投递帧、一条待执行通知和一份轨道待取帧 |
+| `bounded` | 加上 VP8 压缩输入容量与等待上限，默认每路 4 帧和 120 ms。超限后作废旧输出，等待完整关键帧，PLI 间隔至少 250 ms。协商到其他编解码器时记录警告并使用 `latest` |
+
+下面命令从各主机仓库根目录运行。每轮使用新的目录名，示例首轮为 `lan-stock`。第二轮使用 `lan-bounded`，驾驶端将两处 `video_decode_mode=stock` 改成 `video_decode_mode=bounded`。如生产服务已有启动参数，在对应的生效配置和启动命令同时保留。Linux shell 示例使用绝对路径覆盖日志目录，避免相对路径随 YAML 路径改变。
+
+服务端
+
+```bash
+run="$PWD/artifacts/lan-stock/server"
+mkdir -p "$run"
+git rev-parse HEAD > "$run/revision.txt"
+uv run --locked --package rd-server rd-server --config configs/server.lan.yaml \
+  --set "logging.directory=$run" --dump-config > "$run/effective.json"
+uv run --locked --package rd-server rd-server --config configs/server.lan.yaml \
+  --set "logging.directory=$run" > "$run/stdout.log" 2> "$run/stderr.log"
+```
+
+车端
+
+```bash
+run="$PWD/artifacts/lan-stock/vehicle"
+mkdir -p "$run"
+git rev-parse HEAD > "$run/revision.txt"
+export RD_VIDEO_TRACE=1
+uv run --locked --package rd-vehicle rd-vehicle --config configs/vehicle.lan.yaml \
+  --set "logging.directory=$run" --dump-config > "$run/effective.json"
+uv run --locked --package rd-vehicle rd-vehicle --config configs/vehicle.lan.yaml \
+  --set "logging.directory=$run" > "$run/stdout.log" 2> "$run/stderr.log"
+```
+
+驾驶端，进入工作台后点击「连接视频」，确认四路可见，再记录稳态开始时间。Windows 使用 PowerShell 时，用下方等效命令。
+
+```bash
+run="$PWD/artifacts/lan-stock/driving"
+mkdir -p "$run"
+git rev-parse HEAD > "$run/revision.txt"
+export RD_VIDEO_TRACE=1
+uv run --locked --package rd-driving rd-driving --config configs/driving.lan.yaml \
+  --set "logging.directory=$run" --set video_decode_mode=stock --dump-config > "$run/effective.json"
+uv run --locked --package rd-driving rd-driving --config configs/driving.lan.yaml \
+  --set "logging.directory=$run" --set video_decode_mode=stock --connect \
+  > "$run/stdout.log" 2> "$run/stderr.log"
+```
+
+```powershell
+$run = Join-Path $PWD 'artifacts/lan-stock/driving'
+New-Item -ItemType Directory -Force $run | Out-Null
+git rev-parse HEAD > "$run/revision.txt"
+$env:RD_VIDEO_TRACE = '1'
+uv run --locked --package rd-driving rd-driving --config configs/driving.lan.yaml --set "logging.directory=$run" --set video_decode_mode=stock --dump-config > "$run/effective.json"
+uv run --locked --package rd-driving rd-driving --config configs/driving.lan.yaml --set "logging.directory=$run" --set video_decode_mode=stock --connect > "$run/stdout.log" 2> "$run/stderr.log"
+```
+
+有界模式保留驾驶辅助的图像新鲜度约束。现场只测视频时，保持车辆静止并只开启视频。每轮至少采满 30 分钟稳态，另外留出连接和关闭时间。记录出现异常的本地时刻、视角、可见画面、布局和连接状态。记录四路实际相机协商、直连或 TURN 路径，以及设备温度。可在另一终端运行 `v4l2-ctl --list-devices` 核对车端拓扑。用 `pidstat -h -u -r -t -p <media-pid> 1` 采集 Linux 车端媒体资源，PID 来自 `role=vehicle-media` 日志。Windows 上可用任务管理器或 `Get-Process -Id <pid> | Select-Object CPU,WorkingSet64,@{n='Threads';e={$_.Threads.Count}}` 补采原生线程数。
+
+### 日志归档和缺失排查
+
+| 进程 | LAN YAML 默认文件 | 上述命令的文件 |
+| --- | --- | --- |
+| 服务端 | `logs/server-lan/app.log` | `server/app.log` |
+| 车端 supervisor | `logs/vehicle-camera-map/app.log` | `vehicle/app.log` |
+| 车端 control 子进程 | `logs/vehicle-camera-map/control/app.log` | `vehicle/control/app.log` |
+| 车端 media 子进程 | `logs/vehicle-camera-map/media/app.log` | `vehicle/media/app.log` |
+| 驾驶端 | `logs/driving-lan/app.log` | `driving/app.log` |
+
+- 用 `Logging configured role=… level=… file=… pid=…` 核对实际路径和进程。配置错误若发生在日志初始化之前，查 `stderr.log`。`--dump-config` 只写标准输出。未配置目录时项目日志使用 stderr。车端 supervisor 按启用组件创建子进程，各子进程日志位于自己的组件目录。
+- 先确认对应动作真的执行。相机在有授权观众时才开始采集，空闲期间没有收发帧属于预期。逐帧 trace 需要两端启动前都设置 `RD_VIDEO_TRACE=1`。默认 INFO 会过滤 DEBUG，且部分高频活动只以 DEBUG 或 INFO 采样发出。单独检查短时 DEBUG 的结果，正式 A/B 两轮都保留 INFO。
+- Python logging 同时写项目文件和 stderr。Qt、OpenCV/FFmpeg、ROS 和其他库可能直接输出到控制台，或者使用自己的日志目录。单独保留 `stdout.log`、`stderr.log`，按记录器名称和时间核对。Python 文件最多保留当前 `app.log` 及三个轮转文件，长会话以完整的 stderr 重定向作为同帧分析输入，同时归档 `app.log*` 供进程定位。检查第三方日志和生效配置中的内部地址、设备路径、凭据引用等内容后再对外分享。
+- 逐层 trace 只写帧元数据和计数，使用连接标识的散列、视角、SSRC 和 RTP 时间戳关联。令牌、私钥和图像不进入 trace。实际启动命令中的秘密沿用环境注入。
+
+### 生成和对照报告
+
+把各主机的运行目录汇集到同一轮目录下，保持 `vehicle/` 和 `driving/` 子目录。用 `--start-us` 指定驾驶端 `video_paint.base_us` 中与稳态开始对应的值，或用 `--skip-seconds` 从首条绘制观测窗口跳过启动阶段。下面示例以首条观测窗口后 60 秒开始，按实际记录调整。
+
+```bash
+python scripts/report_lan_video.py \
+  --vehicle artifacts/lan-stock/vehicle/stderr.log \
+  --driving artifacts/lan-stock/driving/stderr.log \
+  --skip-seconds 60 --minutes 30 --output artifacts/lan-stock/report.json
+```
+
+第二轮同样生成 `artifacts/lan-bounded/report.json`。优先比对每路 `paint_trace_coverage_s`、`clock_known` 和 `clock_unknown`，并确认实际模式。无有效帧龄样本或缺少日志覆盖的窗口标为未验证。完整覆盖且没有画面的窗口按整分钟冻结处理。统计最长新帧间隔时覆盖窗口首尾。逐窗对照接收、解码和绘制 FPS，读取到绘制的 P95/P99，队列峰值与采样到的最老等待、各阶段 P95/P99、恢复计数、CPU、RSS 和线程。按驾驶端时间轴查看 `recovery_events`，用同帧绘制记录核实恢复后的首帧及后续连续绘制。包数和 PLI 次数以日志批次结束时间归窗。
+
+车辆读帧戳和驾驶端应用戳分别使用各自主机的时钟。网络估算通过 RTP 校时映射读帧时间并扣除车端读帧到末包发出的耗时。接收首包与发出末包是不同边界，值可能为负，结合组帧耗时和探测误差解读。PyAV 的 `AVFrame.pts × time_base` 只用于观察重开后重新锚定的交付漂移。它的起点和传感器采集事件需在设备上确认。没有有效校时证据时看进程内阶段耗时，用外部录像同时拍摄 LED 和显示屏，核实真实画面年龄。
+
+本机回环验证覆盖接收循环暂停、单路慢解码、首个 PLI 丢失、输入满时关闭、等待消费时结束和新连接继续绘制。现场根因、四路 30 分钟验收和基于实测热点的转换优化仍待设备数据。阶段四保留现有 BGR 转换与只读缓存所有权，按基线中的 `bgr_conversion`、`publish_callback` 和调度延迟选择是否优化。
