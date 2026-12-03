@@ -573,7 +573,8 @@ class MainWindow(QMainWindow):
         generation = self.fb.begin_session()
 
         def frame_received(
-            track_id, frame, source, captured_at=None, capture_estimate_at=None
+            track_id, frame, source, captured_at=None, capture_estimate_at=None,
+            *, video_trace=None,
         ):
             self.fb.put(
                 track_id,
@@ -582,12 +583,14 @@ class MainWindow(QMainWindow):
                 generation=generation,
                 captured_at=captured_at,
                 capture_estimate_at=capture_estimate_at,
+                video_trace=video_trace,
             )
 
         receiver.on_frame(
             frame_received,
             include_capture_time=True,
             include_capture_estimate=True,
+            include_trace=True,
         )
 
         def invalidate(source):

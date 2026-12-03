@@ -1,5 +1,6 @@
 """Authenticated media receiver with owned, generation-scoped decode tasks."""
 
+import os
 import time
 
 from aiortc import RTCSessionDescription
@@ -7,6 +8,7 @@ from aiortc.mediastreams import MediaStreamError
 from rd_core.async_compat import async_timeout
 from rd_core.settings import VideoSafetySettings
 from rd_core.video_safety import VideoSource
+from rd_webrtc.receiver_trace import ReceiverTrace, monotonic_us
 from rd_webrtc.session import MediaSession
 from rd_webrtc.video_timing import ReceiverTiming
 
@@ -74,6 +76,8 @@ class WebRTCReceiver(MediaSession):
         self._on_frame = None
         self._include_capture_time = False
         self._include_capture_estimate = False
+        self._include_trace = False
+        self.trace_enabled = os.environ.get("RD_VIDEO_TRACE") == "1"
         self._on_invalidate = None
         self._views = frozenset(views)
         self._publishers = {}
@@ -82,11 +86,13 @@ class WebRTCReceiver(MediaSession):
         self.signaling.on("new_peer", self._on_new_peer)
 
     def on_frame(
-        self, callback, *, include_capture_time=False, include_capture_estimate=False
+        self, callback, *, include_capture_time=False, include_capture_estimate=False,
+        include_trace=False,
     ):
         self._on_frame = callback
         self._include_capture_time = include_capture_time or include_capture_estimate
         self._include_capture_estimate = include_capture_estimate
+        self._include_trace = include_trace
 
     def on_invalidate(self, callback):
         self._on_invalidate = callback
@@ -129,21 +135,26 @@ class WebRTCReceiver(MediaSession):
                 track.stop()
                 self._schedule_cleanup(peer_id, peer)
                 return
-            if self._low_latency_vp8:
-                from rd_webrtc.vp8_jitter import enable_low_latency_vp8
-
+            trace = None
+            if self._low_latency_vp8 or self.trace_enabled:
                 transceiver = next(
                     t for t in peer.pc.getTransceivers() if t.receiver.track is track
                 )
+            if self._low_latency_vp8:
+                from rd_webrtc.vp8_jitter import enable_low_latency_vp8
+
                 enable_low_latency_vp8(transceiver)
+            if self.trace_enabled:
+                trace = ReceiverTrace(transceiver.receiver, self.my_id)
+                trace.bind()
             self._track_ids[peer].add(track.id)
             self._spawn_peer_task(
-                peer_id, peer, self._recv_track(peer_id, peer, track, timing, outage)
+                peer_id, peer, self._recv_track(peer_id, peer, track, timing, outage, trace)
             )
 
         return peer
 
-    async def _recv_track(self, peer_id, peer, track, timing=None, outage=None):
+    async def _recv_track(self, peer_id, peer, track, timing=None, outage=None, trace=None):
         first = True
         last_pts = None
         receiver = (
@@ -162,11 +173,13 @@ class WebRTCReceiver(MediaSession):
                     raise ValueError("video presentation timestamp did not advance")
                 last_pts = frame.pts
                 pixels = frame.to_ndarray(format="bgr24")
+                converted_at = monotonic_us() if trace is not None else None
                 source = self._publishers.get(peer_id)
                 if source is None:
                     raise PermissionError("video source identity is missing")
+                capture_estimate_at = None
                 if self._on_frame is not None:
-                    if self._include_capture_time:
+                    if self._include_capture_time or trace is not None:
                         captured_at = (
                             timing.capture_time(receiver, frame.pts, conservative=True)
                             if receiver is not None
@@ -177,7 +190,7 @@ class WebRTCReceiver(MediaSession):
                             if captured_at is not None
                             else None
                         )
-                        if outage is not None and outage.needs_reconnect(
+                        if self._include_capture_time and outage is not None and outage.needs_reconnect(
                             track.id, captured_at, time.monotonic()
                         ):
                             self._emit_status(
@@ -186,13 +199,26 @@ class WebRTCReceiver(MediaSession):
                             self._schedule_cleanup(peer_id, peer)
                             return
                         if self._include_capture_estimate:
+                            evidence = {}
+                            if self._include_trace and trace is not None:
+                                evidence["video_trace"] = (trace.generation, *trace.delivered[:2])
                             self._on_frame(
-                                track.id, pixels, source, captured_at, capture_estimate_at
+                                track.id, pixels, source, captured_at, capture_estimate_at,
+                                **evidence,
                             )
-                        else:
+                        elif self._include_capture_time:
                             self._on_frame(track.id, pixels, source, captured_at)
+                        else:
+                            self._on_frame(track.id, pixels, source)
                     else:
                         self._on_frame(track.id, pixels, source)
+                if trace is not None:
+                    trace.consume(
+                        converted_at, monotonic_us(),
+                        round((time.monotonic() - capture_estimate_at) * 1e6)
+                        if capture_estimate_at is not None else None,
+                        round(timing.probe_error_s * 1e6) if timing is not None else None,
+                    )
                 if first:
                     self._emit_status("receiving", "首帧已到达")
                     first = False
@@ -200,6 +226,8 @@ class WebRTCReceiver(MediaSession):
             if self._current(peer_id, peer):
                 self._schedule_cleanup(peer_id, peer)
         finally:
+            if trace is not None:
+                trace.stop()
             track.stop()
 
     async def _on_offer(self, data):

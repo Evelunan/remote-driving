@@ -1,12 +1,14 @@
 """Qt worker owns one asyncio session; stopping never blocks the GUI thread."""
 
 import asyncio
+import json
 import sys
 import threading
 
 from PyQt6.QtCore import QThread, pyqtSignal
 from rd_core.async_compat import Runner
 from rd_core.logging import get_logger
+from rd_webrtc.receiver_trace import monotonic_us
 
 logger = get_logger(__name__)
 
@@ -36,11 +38,41 @@ class WebRTCReceiverThread(QThread):
     async def _main(self):
         self._loop = asyncio.get_running_loop()
         self._main_task = asyncio.current_task()
+        trace = (
+            asyncio.create_task(self._trace_scheduler(), name="video-loop-trace")
+            if getattr(self._receiver, "trace_enabled", False) else None
+        )
         try:
             if not self._stop_requested.is_set():
                 await self._receiver.start()
         finally:
-            await self._receiver.close()
+            try:
+                await self._receiver.close()
+            finally:
+                if trace is not None:
+                    trace.cancel()
+                    await asyncio.gather(trace, return_exceptions=True)
+
+    async def _trace_scheduler(self):
+        start = previous = monotonic_us()
+        max_delay = 0
+        try:
+            while True:
+                await asyncio.sleep(0.05)
+                now = monotonic_us()
+                max_delay = max(max_delay, now - previous - 50_000)
+                previous = now
+                if now - start >= 1_000_000:
+                    self._log_delay(start, now, max_delay)
+                    start, max_delay = now, 0
+        finally:
+            self._log_delay(start, previous, max_delay)
+
+    @staticmethod
+    def _log_delay(start, end, delay):
+        logger.info("video_loop %s", json.dumps({
+            "base_us": start, "end_us": end, "asyncio_delay_us": delay,
+        }, separators=(",", ":")))
 
     def run(self):
         try:

@@ -1,4 +1,5 @@
 import asyncio
+import json
 import sys
 import time
 
@@ -89,6 +90,19 @@ async def _check_media_recovery(
 ):
     import aioice.ice
 
+    monkeypatch.setenv("RD_VIDEO_TRACE", "1")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    from PyQt6.QtWidgets import QApplication
+    from rd_driving.infrastructure.video import FrameBuffer
+    from rd_driving.ui.widgets.multi_video_widget import MultiVideoWidget
+
+    app = QApplication.instance() or QApplication([])
+    buffer = FrameBuffer()
+    widget = MultiVideoWidget(buffer)
+    widget.show()
+    caplog.set_level("INFO", logger="rd_webrtc.receiver_trace")
+    caplog.set_level("INFO", logger="rd_webrtc.sender_trace")
+    caplog.set_level("INFO", logger="rd_driving.ui.video_trace")
     monkeypatch.setattr(
         aioice.ice, "get_host_addresses", lambda **kwargs: ["127.0.0.1"]
     )
@@ -120,15 +134,18 @@ async def _check_media_recovery(
     frames, statuses = {"driver": [], "viewer": []}, []
     timed_sources = set()
 
-    def received(name, frame, source, captured_at, capture_estimate_at):
+    def received(name, frame, source, captured_at, capture_estimate_at, *, video_trace=None):
         frames["driver"].append((name, frame.shape))
+        buffer.put(name, frame, capture_estimate_at=capture_estimate_at, video_trace=video_trace)
+        app.processEvents()
+        app.processEvents()
         if captured_at is not None:
             assert 0 <= time.monotonic() - captured_at < 1
             assert capture_estimate_at is not None
             assert capture_estimate_at >= captured_at
             timed_sources.add(source.peer_id)
 
-    driver.on_frame(received, include_capture_estimate=True)
+    driver.on_frame(received, include_capture_estimate=True, include_trace=True)
     viewer.on_frame(
         lambda name, frame, source: frames["viewer"].append((name, frame.shape))
     )
@@ -203,7 +220,33 @@ async def _check_media_recovery(
         )
         await asyncio.gather(*tasks, return_exceptions=True)
         await runtime.stop()
+        widget.close()
     assert camera._thread is None
+    tx_keys = {
+        (row["generation"], row["ssrc"], sample[0])
+        for message in caplog.messages if message.startswith("video_tx ")
+        for row in [json.loads(message.removeprefix("video_tx "))]
+        for sample in row["samples"]
+    }
+    rx_rows = [
+        json.loads(message.removeprefix("video_rx "))
+        for message in caplog.messages if message.startswith("video_rx ")
+    ]
+    consumed = {
+        (row["generation"], sample[0], sample[1])
+        for row in rx_rows for sample in row["consumed"]
+    }
+    assert len(tx_keys & consumed) >= 6
+    assert len({key[0] for key in tx_keys & consumed}) >= 2
+    assert any(sample[-2] is not None for row in rx_rows for sample in row["consumed"])
+    painted = [
+        tuple(sample[:3])
+        for message in caplog.messages if message.startswith("video_paint ")
+        for row in [json.loads(message.removeprefix("video_paint "))]
+        for sample in row["samples"]
+    ]
+    assert len(tx_keys & consumed & set(painted)) >= 6
+    assert len(painted) == len(set(painted))
     if budgeted:
         assert publisher.encoding_pool.completed > 0
         assert publisher.encoding_pool._close_task.done()

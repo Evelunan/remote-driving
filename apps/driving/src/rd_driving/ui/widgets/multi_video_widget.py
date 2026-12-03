@@ -1,6 +1,8 @@
 """Arrange four camera feeds while keeping the configured primary view visible."""
 
+import os
 import time
+from functools import partial
 
 from PyQt6.QtCore import QObject, Qt, pyqtSignal, pyqtSlot
 from PyQt6.QtWidgets import (
@@ -16,6 +18,7 @@ from rd_driving.infrastructure.video import FrameBuffer
 from rd_driving.interfaces.ui import ITheme
 
 from ..components import VideoDisplay
+from ..video_trace import PaintTrace
 
 # Keep the programmatic layout name for existing callers.
 LAYOUT_FRONT_DOMINANT = "front_dominant"
@@ -55,6 +58,9 @@ class MultiVideoWidget(QWidget):
         super().__init__(parent)
 
         self._fb = fb
+        self._paint_trace = (
+            PaintTrace(self, CAMERA_NAMES) if os.environ.get("RD_VIDEO_TRACE") == "1" else None
+        )
         # A pending producer callback keeps the signal owner alive during teardown.
         self._wakeup = _FrameWakeup()
         self._wakeup.ready.connect(
@@ -211,6 +217,11 @@ class MultiVideoWidget(QWidget):
                     on_presented=lambda f=frame, view=cam: self._on_frame_presented(
                         view, f
                     ),
+                    on_traced=(
+                        partial(self._paint_trace.paint, cam, frame)
+                        if self._paint_trace is not None and frame.video_trace is not None
+                        else None
+                    ),
                     captured_at=(
                         frame.capture_estimate_at
                         if frame.capture_estimate_at is not None
@@ -296,10 +307,14 @@ class MultiVideoWidget(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
+        if self._paint_trace is not None:
+            self._paint_trace.start()
         self._fb.set_notifier(self._wakeup.notify)
         self.update()
 
     def hideEvent(self, event):
+        if self._paint_trace is not None:
+            self._paint_trace.stop()
         self._fb.remove_notifier(self._wakeup.notify)
         if self._video_gate is not None:
             self._video_gate.invalidate("picture_hidden")
