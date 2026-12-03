@@ -47,7 +47,7 @@ def runtime_directory() -> Path:
     return path
 
 
-def configure_logging(level: str = "INFO", *, directory: Path | None = None):
+def configure_logging(level: str = "INFO", *, directory: Path | None = None, role="app"):
     handlers: list[logging.Handler] = [logging.StreamHandler()]
     if directory is not None:
         directory.mkdir(parents=True, exist_ok=True)
@@ -64,4 +64,9 @@ def configure_logging(level: str = "INFO", *, directory: Path | None = None):
         handlers=handlers,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         force=True,
+    )
+    get_logger(__name__).info(
+        "Logging configured role=%s level=%s file=%s pid=%d",
+        role, level, (directory / "app.log").resolve() if directory else "stderr-only",
+        os.getpid(),
     )

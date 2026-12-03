@@ -36,6 +36,7 @@ class MediaSession:
         self._status_callback = callback
 
     def _emit_status(self, status, message):
+        logger.info("Media status=%s", status)
         if self._status_callback is not None:
             self._status_callback(status, message)
 

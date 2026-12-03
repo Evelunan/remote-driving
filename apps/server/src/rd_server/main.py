@@ -146,7 +146,7 @@ def main(argv=None):
         print(args.loaded.as_json())
         return 0
     settings = args.loaded.value.logging
-    configure_logging(settings.level, directory=settings.directory)
+    configure_logging(settings.level, directory=settings.directory, role="server")
     try:
         if args.check_config:
             create_runtime(args)

@@ -1,5 +1,8 @@
 # 驾驶端实例；令牌从进程环境读取，证书路径相对本文件。
 environment: production
+logging:
+  level: INFO
+  directory: ../logs/driving-lan
 session: 1234
 room: "1234"
 credentials:

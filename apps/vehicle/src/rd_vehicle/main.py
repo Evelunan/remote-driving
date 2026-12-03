@@ -312,7 +312,7 @@ def cli(argv=None):
         print(args.loaded.as_json())
         return 0
     settings = args.loaded.value
-    configure_logging(settings.logging.level, directory=settings.logging.directory)
+    configure_logging(settings.logging.level, directory=settings.logging.directory, role="vehicle")
     try:
         if args.check_config:
             check_config(settings)

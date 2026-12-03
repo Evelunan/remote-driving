@@ -398,6 +398,11 @@ async def test_spawned_control_and_media_execute_receive_video_and_clean_up(
     assert len({item["pid"] for item in group.outcomes} | {os.getpid()}) == 3
     control = json.loads((settings.logging.directory / "control.json").read_text())
     media = json.loads((settings.logging.directory / "media.json").read_text())
+    for component, event in (
+        ("media", "Media status=joined"), ("control", "rd_vehicle.application.control_client"),
+    ):
+        records = (settings.logging.directory / component / "app.log").read_text(encoding="utf-8")
+        assert f"role=vehicle-{component} " in records and event in records
     assert not {
         "cv2",
         "aiortc",

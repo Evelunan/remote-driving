@@ -147,7 +147,7 @@ def _component_process(settings, channel, runner):
         directory = settings.logging.directory
         if directory is not None:
             directory = directory / settings.components[0]
-        configure_logging(settings.logging.level, directory=directory)
+        configure_logging(settings.logging.level, directory=directory, role=f"vehicle-{settings.components[0]}")
         factory = None
         if sys.platform == "win32" and settings.components == ("media",):
             # Proactor can leave ICE waiting for a UDP close callback.
