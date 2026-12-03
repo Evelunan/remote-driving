@@ -1,7 +1,6 @@
 """Batch unique Qt presentations and GUI-thread scheduling measurements."""
 
 import ctypes
-import json
 import logging
 import os
 import sys
@@ -11,6 +10,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from PyQt6.QtCore import QObject, Qt, QTimer
+from rd_core.logging import log_video_trace
 from rd_webrtc.receiver_trace import monotonic_us
 
 logger = logging.getLogger(__name__)
@@ -79,17 +79,17 @@ class PaintTrace(QObject):
     def flush(self, now):
         cpu = time.process_time()
         rss, threads = process_memory()
-        logger.info("video_gui %s", json.dumps({
+        log_video_trace(logger, "video_gui", {
             "base_us": self.base, "end_us": now,
             "qt_delay_us": self.max_delay,
             "cpu_percent": round((cpu - self.cpu) * 100_000_000 / max(1, now - self.base), 2),
             "rss_bytes": rss, "native_threads": threads,
             "python_threads": threading.active_count(),
             "layout": self.widget._layout_mode,
-        }, separators=(",", ":")))
+        })
         for view in self.views:
-            logger.info("video_paint %s", json.dumps({
+            log_video_trace(logger, "video_paint", {
                 "view": view, "base_us": self.base, "end_us": now,
                 "samples": self.samples.pop(view, []),
-            }, separators=(",", ":")))
+            })
         self.cpu, self.base, self.max_delay = cpu, now, 0

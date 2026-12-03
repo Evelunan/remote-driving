@@ -1,5 +1,6 @@
 """Explicit application logging; importing a library never creates handlers/files."""
 
+import json
 import logging
 import os
 import time
@@ -47,7 +48,17 @@ def runtime_directory() -> Path:
     return path
 
 
-def configure_logging(level: str = "INFO", *, directory: Path | None = None, role="app"):
+def log_video_trace(logger, event, data):
+    logger.info("%s %s", event, json.dumps(data, separators=(",", ":")), extra={"video_trace": True})
+
+
+def _is_video_trace(record):
+    return getattr(record, "video_trace", False)
+
+
+def configure_logging(
+    level: str = "INFO", *, directory: Path | None = None, role="app", video_trace=False,
+):
     handlers: list[logging.Handler] = [logging.StreamHandler()]
     if directory is not None:
         directory.mkdir(parents=True, exist_ok=True)
@@ -59,6 +70,16 @@ def configure_logging(level: str = "INFO", *, directory: Path | None = None, rol
                 encoding="utf-8",
             )
         )
+    trace_file = None
+    if video_trace and os.environ.get("RD_VIDEO_TRACE") == "1":
+        trace_directory = directory if directory is not None else runtime_directory() / role
+        trace_directory.mkdir(parents=True, exist_ok=True)
+        trace_file = (trace_directory / "video-trace.log").resolve()
+        trace_handler = logging.FileHandler(trace_file, encoding="utf-8")
+        trace_handler.addFilter(_is_video_trace)
+        for handler in handlers:
+            handler.addFilter(lambda record: not _is_video_trace(record))
+        handlers.append(trace_handler)
     logging.basicConfig(
         level=level,
         handlers=handlers,
@@ -70,3 +91,5 @@ def configure_logging(level: str = "INFO", *, directory: Path | None = None, rol
         role, level, (directory / "app.log").resolve() if directory else "stderr-only",
         os.getpid(),
     )
+    if trace_file is not None:
+        get_logger(__name__).info("Video trace file=%s", trace_file)

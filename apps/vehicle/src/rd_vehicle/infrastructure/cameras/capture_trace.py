@@ -1,8 +1,9 @@
 """Camera-owner observations; driver presentation timestamps have unknown epoch."""
 
-import json
 import logging
 import time
+
+from rd_core.logging import log_video_trace
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +69,6 @@ class CaptureTrace:
             "driver_pts_resets": self.resets,
             "driver_pts_missing": self.unknown,
         }
-        logger.info("video_camera %s", json.dumps(data, separators=(",", ":")))
+        log_video_trace(logger, "video_camera", data)
         self.start = now
         self.reads = self.unknown = 0

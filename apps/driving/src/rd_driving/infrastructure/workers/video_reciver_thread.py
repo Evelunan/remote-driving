@@ -1,13 +1,12 @@
 """Qt worker owns one asyncio session; stopping never blocks the GUI thread."""
 
 import asyncio
-import json
 import sys
 import threading
 
 from PyQt6.QtCore import QThread, pyqtSignal
 from rd_core.async_compat import Runner
-from rd_core.logging import get_logger
+from rd_core.logging import get_logger, log_video_trace
 from rd_webrtc.receiver_trace import monotonic_us
 
 logger = get_logger(__name__)
@@ -70,9 +69,9 @@ class WebRTCReceiverThread(QThread):
 
     @staticmethod
     def _log_delay(start, end, delay):
-        logger.info("video_loop %s", json.dumps({
+        log_video_trace(logger, "video_loop", {
             "base_us": start, "end_us": end, "asyncio_delay_us": delay,
-        }, separators=(",", ":")))
+        })
 
     def run(self):
         try:

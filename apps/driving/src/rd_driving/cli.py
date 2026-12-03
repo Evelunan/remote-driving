@@ -27,7 +27,9 @@ def main(argv=None):
         print(args.loaded.as_json())
         return 0
     settings = args.loaded.value
-    configure_logging(settings.logging.level, directory=settings.logging.directory, role="driving")
+    configure_logging(
+        settings.logging.level, directory=settings.logging.directory, role="driving", video_trace=True,
+    )
     try:
         check_config(settings)
         if args.check_config:

@@ -2,9 +2,10 @@
 
 import asyncio
 import hashlib
-import json
 import logging
 import time
+
+from rd_core.logging import log_video_trace
 
 from .encoding import check_encoding_runtime
 
@@ -136,7 +137,7 @@ class SenderTrace:
             "columns": self.columns,
             "samples": self.samples,
         }
-        logger.info("video_tx %s", json.dumps(message, separators=(",", ":")))
+        log_video_trace(logger, "video_tx", message)
         self.samples.clear()
         self.submissions = 0
         self.base_us = now

@@ -2,7 +2,6 @@
 
 import asyncio
 import hashlib
-import json
 import logging
 import queue
 import threading
@@ -10,6 +9,7 @@ import time
 from collections import Counter, OrderedDict
 
 from aiortc import __version__
+from rd_core.logging import log_video_trace
 
 logger = logging.getLogger(__name__)
 
@@ -200,7 +200,7 @@ class ReceiverTrace:
             pending_stats, notice_stats = self.output.pending_stats(now)
             counts = dict(self.counts)
             self.counts.clear()
-        logger.info("video_rx %s", json.dumps({
+        log_video_trace(logger, "video_rx", {
             "view": self.track.id,
             "generation": self.generation,
             "base_us": self.base,
@@ -215,7 +215,7 @@ class ReceiverTrace:
             "pending": pending_stats,
             "notifications": notice_stats,
             "track": self.output.stats(now),
-        }, separators=(",", ":")))
+        })
         self.base = now
         self.assembled.clear()
         self.consumed.clear()

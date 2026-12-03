@@ -36,8 +36,12 @@ def test_lan_entry_logs_its_destination_even_when_preflight_fails(
     assert record in saved and "startup failed" in saved
 
 
-def test_normal_gui_entry_logs_startup_without_session_payload(legacy_python, tmp_path, local_tls, monkeypatch):
+@pytest.mark.parametrize("trace_enabled", [False, True])
+def test_normal_gui_entry_routes_video_trace_to_file(
+    legacy_python, tmp_path, local_tls, monkeypatch, trace_enabled,
+):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    monkeypatch.setenv("RD_VIDEO_TRACE", "1" if trace_enabled else "0")
     token = "fixture-" + "d" * 40
     room = "fixture-private-room"
     monkeypatch.setenv("TEST_ENTRY_TOKEN", token)
@@ -49,7 +53,8 @@ def test_normal_gui_entry_logs_startup_without_session_payload(legacy_python, tm
         "network": {"signaling_ca_file": str(local_tls[0]), "quic_ca_file": str(local_tls[0])},
     }))
     legacy_python("driving", f"""
-        from contextlib import contextmanager
+        from contextlib import contextmanager, redirect_stderr
+        from io import StringIO
         from PyQt6.QtCore import QTimer
         from rd_driving import main_window
         from rd_driving.cli import main
@@ -61,11 +66,23 @@ def test_normal_gui_entry_logs_startup_without_session_payload(legacy_python, tm
                 QTimer.singleShot(50, window.close)
                 yield
         main_window.shutdown_signals = stop_after_start
-        assert main({["--config", str(path), "--connect"]!r}) == 0
+        stderr = StringIO()
+        with redirect_stderr(stderr):
+            assert main({["--config", str(path), "--connect"]!r}) == 0
+        assert "Driving GUI event loop responding" in stderr.getvalue()
+        assert "video_paint " not in stderr.getvalue()
     """)
     saved = (tmp_path / "driving" / "app.log").read_text(encoding="utf-8")
     assert "role=driving" in saved and "Driving GUI event loop responding" in saved
     assert token not in saved and room not in saved
+    assert "video_paint " not in saved
+    trace_path = tmp_path / "driving" / "video-trace.log"
+    if trace_enabled:
+        trace = trace_path.read_text(encoding="utf-8")
+        assert "video_gui " in trace and "video_paint " in trace
+        assert "Driving GUI event loop responding" not in trace
+    else:
+        assert not trace_path.exists()
 
 
 def test_normal_server_entry_logs_tls_listener(legacy_python, tmp_path, runtime_factory):
@@ -100,6 +117,7 @@ def test_normal_server_entry_logs_tls_listener(legacy_python, tmp_path, runtime_
 def test_normal_vehicle_entry_starts_and_reaps_both_components(legacy_python, tmp_path, local_tls, monkeypatch):
     token = "fixture-" + "v" * 40
     monkeypatch.setenv("TEST_ENTRY_TOKEN", token)
+    monkeypatch.setenv("RD_VIDEO_TRACE", "1")
     path = tmp_path / "vehicle.yaml"
     path.write_text(yaml.safe_dump({
         "controller": "mock",
@@ -136,3 +154,5 @@ def test_normal_vehicle_entry_starts_and_reaps_both_components(legacy_python, tm
         assert f"Vehicle {component} event loop responding" in saved
         records = (tmp_path / "vehicle" / component / "app.log").read_text(encoding="utf-8")
         assert f"role=vehicle-{component} " in records and token not in records
+    assert (tmp_path / "vehicle" / "media" / "video-trace.log").is_file()
+    assert not (tmp_path / "vehicle" / "control" / "video-trace.log").exists()

@@ -146,17 +146,18 @@ uv run --locked --package rd-driving rd-driving --config configs/driving.lan.yam
 
 - 用 `Logging configured role=… level=… file=… pid=…` 核对实际路径和进程。配置错误若发生在日志初始化之前，查 `stderr.log`。`--dump-config` 只写标准输出。未配置目录时项目日志使用 stderr。车端 supervisor 按启用组件创建子进程，各子进程日志位于自己的组件目录。
 - 先确认对应动作真的执行。相机在有授权观众时才开始采集，空闲期间没有收发帧属于预期。逐帧 trace 需要两端启动前都设置 `RD_VIDEO_TRACE=1`。默认 INFO 会过滤 DEBUG，且部分高频活动只以 DEBUG 或 INFO 采样发出。单独检查短时 DEBUG 的结果，正式 A/B 两轮都保留 INFO。
-- Python logging 同时写项目文件和 stderr。Qt、OpenCV/FFmpeg、ROS 和其他库可能直接输出到控制台，或者使用自己的日志目录。单独保留 `stdout.log`、`stderr.log`，按记录器名称和时间核对。Python 文件最多保留当前 `app.log` 及三个轮转文件，长会话以完整的 stderr 重定向作为同帧分析输入，同时归档 `app.log*` 供进程定位。检查第三方日志和生效配置中的内部地址、设备路径、凭据引用等内容后再对外分享。
+- 启动、状态和告警等项目日志同时写入 `app.log` 和 stderr。`app.log` 最多保留三个轮转文件。Qt、OpenCV/FFmpeg、ROS 和其他库可能直接输出到控制台，或者使用自己的日志目录。归档 `stdout.log`、`stderr.log` 和 `app.log*` 供进程排查。对外分享前检查第三方日志和生效配置中的内部地址、设备路径、凭据引用等内容。
+- 逐帧追踪写入独立的 `video-trace.log`。默认文件分别位于 `logs/vehicle-camera-map/media/` 和 `logs/driving-lan/`。运行时以 `Video trace file=…` 显示的路径为准。追踪文件按追加方式写入，完整保留本轮采集数据。每轮使用新目录，避免把不同轮次写入同一个追踪文件。
 - 逐层 trace 只写帧元数据和计数，使用连接标识的散列、视角、SSRC 和 RTP 时间戳关联。令牌、私钥和图像不进入 trace。实际启动命令中的秘密沿用环境注入。
 
 ### 生成和对照报告
 
-把各主机的运行目录汇集到同一轮目录下，保持 `vehicle/` 和 `driving/` 子目录。用 `--start-us` 指定驾驶端 `video_paint.base_us` 中与稳态开始对应的值，或用 `--skip-seconds` 从首条绘制观测窗口跳过启动阶段。下面示例以首条观测窗口后 60 秒开始，按实际记录调整。
+把各主机的运行目录汇集到同一轮目录下，保持 `vehicle/media/` 和 `driving/` 子目录。用 `--start-us` 指定驾驶端 `video_paint.base_us` 中与稳态开始对应的值，或用 `--skip-seconds` 从首条绘制观测窗口跳过启动阶段。下面示例以首条观测窗口后 60 秒开始，按实际记录调整。已有的旧版采集仍可传入当时的 `stderr.log`。
 
 ```bash
 python scripts/report_lan_video.py \
-  --vehicle artifacts/lan-stock/vehicle/stderr.log \
-  --driving artifacts/lan-stock/driving/stderr.log \
+  --vehicle artifacts/lan-stock/vehicle/media/video-trace.log \
+  --driving artifacts/lan-stock/driving/video-trace.log \
   --skip-seconds 60 --minutes 30 --output artifacts/lan-stock/report.json
 ```
 
