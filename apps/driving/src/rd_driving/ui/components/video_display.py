@@ -20,6 +20,7 @@ class VideoDisplay(QWidget):
         *,
         debug_overlay=False,
         view_label: str = "",
+        trace_paint=False,
     ):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
@@ -43,7 +44,8 @@ class VideoDisplay(QWidget):
         self._latency_samples = deque(maxlen=7)
         self._last_frame_id = self._presented_id = -1
         self._on_presented = None
-        self._on_traced = None
+        self._trace_paint = trace_paint
+        self.paint_timing = None
         self._fps = self._frame_count = 0
         self._last_fps_time = time.monotonic()
 
@@ -61,8 +63,7 @@ class VideoDisplay(QWidget):
         self.update()
 
     def update_frame(
-        self, frame: np.ndarray, frame_id: int, *, on_presented=None, captured_at=None,
-        on_traced=None,
+        self, frame: np.ndarray, frame_id: int, *, on_presented=None, captured_at=None
     ) -> None:
         if frame is None or frame_id == self._last_frame_id:
             return
@@ -85,7 +86,6 @@ class VideoDisplay(QWidget):
         self._last_frame_id = frame_id
         self._pending_capture = captured_at
         self._on_presented = on_presented
-        self._on_traced = on_traced
         if self._debug_overlay:
             self._display_time = time.strftime("%H:%M:%S")
         self.update()
@@ -100,8 +100,8 @@ class VideoDisplay(QWidget):
             self._last_fps_time = now
 
     def paintEvent(self, event):
-        trace = self._on_traced if self._presented_id != self._last_frame_id else None
-        started = monotonic_us() if trace is not None else None
+        trace = self._trace_paint and self._presented_id != self._last_frame_id
+        started = monotonic_us() if trace else None
         painter = QPainter(self)
         painter.fillRect(self.rect(), self._background)
         if self._image.isNull():
@@ -124,14 +124,14 @@ class VideoDisplay(QWidget):
                     12, self.height() - 12, "display: " + self._display_time
                 )
         painter.end()
-        ended = monotonic_us() if trace is not None else None
+        ended = monotonic_us() if trace else None
         if not self._image.isNull() and self._presented_id != self._last_frame_id:
             self._count_painted_frame()
             self._presented_id = self._last_frame_id
             capture = self._pending_capture
             painted_at = time.monotonic()
-            if trace is not None:
-                trace(started, ended, painted_at)
+            if trace:
+                self.paint_timing = started, ended, painted_at
             if capture is None or capture > painted_at:
                 self._latency_samples.clear()
             else:
@@ -149,7 +149,7 @@ class VideoDisplay(QWidget):
         self._latency_samples.clear()
         self._last_frame_id = self._presented_id = -1
         self._on_presented = None
-        self._on_traced = None
+        self.paint_timing = None
         self._fps = self._frame_count = 0
         self._last_fps_time = time.monotonic()
         self.update()

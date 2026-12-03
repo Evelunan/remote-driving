@@ -2,7 +2,6 @@
 
 import os
 import time
-from functools import partial
 
 from PyQt6.QtCore import QObject, Qt, pyqtSignal, pyqtSlot
 from PyQt6.QtWidgets import (
@@ -90,6 +89,7 @@ class MultiVideoWidget(QWidget):
             display = VideoDisplay(
                 debug_overlay=debug_overlay,
                 view_label=DEFAULT_LABELS[cam],
+                trace_paint=self._paint_trace is not None,
             )
             if not is_primary:
                 display.setMinimumSize(160, 90)
@@ -217,11 +217,6 @@ class MultiVideoWidget(QWidget):
                     on_presented=lambda f=frame, view=cam: self._on_frame_presented(
                         view, f
                     ),
-                    on_traced=(
-                        partial(self._paint_trace.paint, cam, frame)
-                        if self._paint_trace is not None and frame.video_trace is not None
-                        else None
-                    ),
                     captured_at=(
                         frame.capture_estimate_at
                         if frame.capture_estimate_at is not None
@@ -238,6 +233,13 @@ class MultiVideoWidget(QWidget):
             self._availability[cam] = state
 
     def _on_frame_presented(self, view, frame):
+        display = self._displays[view]
+        if (
+            self._paint_trace is not None
+            and frame.video_trace is not None
+            and display.paint_timing is not None
+        ):
+            self._paint_trace.paint(view, frame, *display.paint_timing)
         if view == self._primary_view and self._video_gate is not None:
             self._video_gate.observe(
                 frame.id, frame.received_at, frame.source, captured_at=frame.captured_at
@@ -246,7 +248,6 @@ class MultiVideoWidget(QWidget):
         if now - self._last_metric_update[view] < 0.5:
             return
         self._last_metric_update[view] = now
-        display = self._displays[view]
         width, height = display.get_resolution()
         self.set_camera_stats(
             view, display.get_fps(), width, height, display.get_latency_ms()
