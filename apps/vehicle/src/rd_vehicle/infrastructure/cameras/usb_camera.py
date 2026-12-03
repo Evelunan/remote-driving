@@ -5,6 +5,7 @@ import platform
 
 from rd_webrtc.opencv import cv2
 
+from .read_pacer import ReadPacer
 from .thread_camera import ThreadCamera
 
 logger = logging.getLogger(__name__)
@@ -14,17 +15,17 @@ class USBCamera(ThreadCamera):
     def __init__(
         self, camera_id: int | str, camera_name="", height=None, width=None, fps=None
     ):
-        live_device = isinstance(camera_id, int) or (
-            isinstance(camera_id, str) and camera_id.startswith("/dev/")
-        )
         super().__init__(
             640 if width is None else width,
             480 if height is None else height,
             30 if fps is None else fps,
             camera_name,
-            pace_reads=not live_device,
         )
         self.camera_id = camera_id
+        self._live_device = isinstance(camera_id, int) or (
+            isinstance(camera_id, str) and camera_id.startswith("/dev/")
+        )
+        self._read_pacer = None
         self.cap = None
 
     def _open(self):
@@ -94,7 +95,7 @@ class USBCamera(ThreadCamera):
             "fourcc": fourcc,
             "format": format_name,
             "target_fps": self.fps,
-            "read_pacing": "software" if self._pace_reads else "device",
+            "read_pacing": "device" if self._live_device else "software",
             "buffer_requested": 1,
             "buffer_set_returned": buffer_accepted,
             "buffer_reported": self.cap.get(cv2.CAP_PROP_BUFFERSIZE),
@@ -106,6 +107,8 @@ class USBCamera(ThreadCamera):
             source,
             self.diagnostics,
         )
+        if not self._live_device:
+            self._read_pacer = ReadPacer(self.fps)
 
     def _read(self):
         if not self.cap.grab():
@@ -113,6 +116,13 @@ class USBCamera(ThreadCamera):
         ok, frame = self.cap.retrieve()
         # Preserve the negotiated dimensions instead of silently resizing them.
         return frame if ok else None
+
+    def _after_read(self, *, has_frame):
+        if self._read_pacer is not None:
+            self._read_pacer.wait(self._stop)
+        elif not has_frame:
+            # Failed grabs or retrievals can return immediately during a disconnect.
+            self._stop.wait(1 / self.fps)
 
     def _close(self):
         if self.cap is not None:

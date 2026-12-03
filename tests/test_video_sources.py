@@ -284,25 +284,26 @@ class LocalPublisher:
         self.tracks.invalidate(name)
 
 
-@pytest.mark.parametrize(
-    "backend,source,expected_waits",
-    [
-        ("pyav", "/dev/video0", 0),
-        ("opencv", "/dev/v4l/by-id/camera", 1),
-        ("opencv", 0, 1),
-        ("opencv", "video.mp4", 4),
-    ],
-)
-def test_camera_source_paces_only_playback_and_empty_reads(monkeypatch, backend, source, expected_waits):
+@pytest.mark.parametrize("use_pyav", [False, True], ids=["new-source", "pyav-device"])
+def test_camera_reads_continuously_by_default(monkeypatch, use_pyav):
     from rd_vehicle.infrastructure.cameras import pyav_camera
 
-    monkeypatch.delenv("RD_PYAV_DEVICE_PACING", raising=False)
-    monkeypatch.setattr(pyav_camera.platform, "system", lambda: "Linux")
-    camera = _create_camera(CameraSettings(source=source, capture_backend=backend))
-    frames = [np.zeros((24, 32, 3), np.uint8) for _ in range(3)]
-    reads = iter(frames if backend == "pyav" else [None, *frames])
-    camera._open = lambda: None
-    camera._read = lambda: next(reads)
+    frames = iter(np.zeros((24, 32, 3), np.uint8) for _ in range(3))
+
+    class UnpacedCamera(ThreadCamera):
+        def _read(self):
+            return next(frames)
+
+    if use_pyav:
+        monkeypatch.setattr(pyav_camera.platform, "system", lambda: "Linux")
+        camera = _create_camera(
+            CameraSettings(source="/dev/video0", capture_backend="pyav")
+        )
+        camera._open = lambda: None
+        camera._read = lambda: next(frames)
+    else:
+        camera = UnpacedCamera(32, 24, 30, "front")
+
     waits = []
     camera._stop = SimpleNamespace(
         is_set=lambda: camera.get_frame_count() >= 3,
@@ -313,16 +314,79 @@ def test_camera_source_paces_only_playback_and_empty_reads(monkeypatch, backend,
 
     assert camera.failure is None
     assert camera.get_frame_count() == 3
-    assert len(waits) == expected_waits
+    assert not waits
+
+
+@pytest.mark.parametrize("failed_step", ["grab", "retrieve"])
+def test_opencv_device_invalidates_before_backoff_and_recovers(
+    monkeypatch, failed_step
+):
+    from unittest.mock import Mock
+
+    from rd_vehicle.infrastructure.cameras import usb_camera
+
+    def frame():
+        return True, np.zeros((24, 32, 3), np.uint8)
+
+    capture = Mock()
+    capture.get.return_value = 0
+    if failed_step == "grab":
+        capture.grab.side_effect = [True, False, False, True]
+        capture.retrieve.side_effect = [frame(), frame()]
+    else:
+        capture.retrieve.side_effect = [frame(), (False, None), (False, None), frame()]
+    monkeypatch.setattr(usb_camera.cv2, "VideoCapture", lambda *args: capture)
+    camera = USBCamera(0, "front", fps=30)
+    waits = []
+
+    def wait(delay):
+        waits.append((delay, camera.get_snapshot(), camera.get_frame_count()))
+
+    camera._stop = SimpleNamespace(
+        is_set=lambda: camera.get_frame_count() == 2,
+        wait=wait,
+    )
+    camera._run()
+
+    assert camera.failure is None
+    assert camera.get_frame_count() == 2
+    assert waits == [(1 / 30, None, 1)] * 2
+
+
+def test_opencv_device_stop_interrupts_empty_read_backoff(monkeypatch):
+    import threading
+    from unittest.mock import Mock
+
+    from rd_vehicle.infrastructure.cameras import usb_camera
+
+    capture = Mock()
+    capture.get.return_value = 0
+    capture.grab.return_value = False
+    monkeypatch.setattr(usb_camera.cv2, "VideoCapture", lambda *args: capture)
+    camera = USBCamera(0, "front", fps=0.1)
+    waiting = threading.Event()
+    wait = camera._stop.wait
+
+    def observe_wait(delay):
+        waiting.set()
+        return wait(delay)
+
+    monkeypatch.setattr(camera._stop, "wait", observe_wait)
+    camera.start_capture()
+    try:
+        assert waiting.wait(1)
+    finally:
+        camera.stop_capture()
+    assert camera.failure is None
 
 
 @pytest.mark.parametrize(
     ("level", "sample_levels"), [("INFO", ["INFO"]), ("DEBUG", ["INFO", "DEBUG"])]
 )
-def test_capture_pacing_absorbs_timer_overshoot(monkeypatch, caplog, level, sample_levels):
-    from types import SimpleNamespace
-
-    from rd_vehicle.infrastructure.cameras import thread_camera
+def test_capture_pacing_absorbs_timer_overshoot(
+    monkeypatch, caplog, level, sample_levels
+):
+    from rd_vehicle.infrastructure.cameras import read_pacer, thread_camera
 
     elapsed = 0.0
     waits = 0
@@ -344,6 +408,7 @@ def test_capture_pacing_absorbs_timer_overshoot(monkeypatch, caplog, level, samp
         perf_counter=lambda: elapsed, monotonic=lambda: int(elapsed * 64) / 64
     )
     monkeypatch.setattr(thread_camera, "time", clock)
+    monkeypatch.setattr(read_pacer, "time", clock)
     camera._read = read
     camera._stop = SimpleNamespace(is_set=lambda: waits >= 1260, wait=wait)
     with caplog.at_level(level, logger=thread_camera.__name__):
@@ -357,6 +422,41 @@ def test_capture_pacing_absorbs_timer_overshoot(monkeypatch, caplog, level, samp
         assert seconds >= 10 and frames / seconds == fps
         assert fps == pytest.approx(target, abs=0.15)
         assert read_percent == pytest.approx(100 * frames * 0.002 / seconds)
+
+
+def test_synthetic_pacing_skips_overrun_and_resets_when_reopened(monkeypatch):
+    from rd_vehicle.infrastructure.cameras import read_pacer, thread_camera
+
+    camera = TestCamera(32, 24, 10, "front")
+    elapsed = 0.0
+    read_times = iter([0.25, 0.01, 0.01, 0.01])
+    waits = []
+
+    def read():
+        nonlocal elapsed
+        elapsed += next(read_times)
+        return np.zeros((24, 32, 3), np.uint8)
+
+    def wait(delay):
+        nonlocal elapsed
+        waits.append(delay)
+        elapsed += delay
+
+    clock = SimpleNamespace(perf_counter=lambda: elapsed, monotonic=lambda: elapsed)
+    monkeypatch.setattr(thread_camera, "time", clock)
+    monkeypatch.setattr(read_pacer, "time", clock)
+    camera._read = read
+    camera._stop = SimpleNamespace(is_set=lambda: len(waits) == 2, wait=wait)
+
+    camera._run()
+    assert camera.failure is None
+    assert waits == pytest.approx([0, 0.09])
+
+    elapsed += 2
+    waits.clear()
+    camera._run()
+    assert camera.failure is None
+    assert waits == pytest.approx([0.09, 0.09])
 
 
 @pytest.mark.asyncio

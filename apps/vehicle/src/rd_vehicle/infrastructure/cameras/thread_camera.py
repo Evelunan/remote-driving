@@ -15,14 +15,13 @@ logger = logging.getLogger(__name__)
 
 
 class ThreadCamera(ICamera):
-    def __init__(self, width, height, fps, name, *, pixel_format="bgr24", pace_reads=True):
+    def __init__(self, width, height, fps, name, *, pixel_format="bgr24"):
         if type(width) is not int or type(height) is not int or min(width, height) <= 0:
             raise ValueError("invalid camera dimensions")
         if not math.isfinite(fps) or not 0 < fps <= 240:
             raise ValueError("invalid camera FPS")
         self.width, self.height, self.fps = width, height, fps
         self.camera_name = name
-        self._pace_reads = pace_reads
         self.buffer = CaptureBuffer(pixel_format)
         self.diagnostics = {}
         self._thread = None
@@ -95,6 +94,9 @@ class ThreadCamera(ICamera):
     def _read(self):
         raise NotImplementedError
 
+    def _after_read(self, *, has_frame):
+        """Let the source wait after the snapshot has been published or invalidated."""
+
     def _run(self):
         stage = "open"
         receiving = None
@@ -116,9 +118,7 @@ class ThreadCamera(ICamera):
                 )
             stage = "capture"
             self._ready.set()
-            period = 1 / self.fps
-            next_read = time.perf_counter()
-            sample_start = next_read
+            sample_start = time.perf_counter()
             sample_frames = 0
             read_seconds = 0.0
             sample_log_level = logging.INFO
@@ -160,13 +160,7 @@ class ThreadCamera(ICamera):
                     )
                     sample_log_level = logging.DEBUG
                     sample_start, sample_frames, read_seconds = now, 0, 0.0
-                if self._pace_reads:
-                    # A blocked driver consumes its slot. Discard missed periods.
-                    next_read = max(next_read + period, now)
-                    self._stop.wait(next_read - now)
-                elif frame is None:
-                    # A failed grab can return immediately while the device is unavailable.
-                    self._stop.wait(period)
+                self._after_read(has_frame=frame is not None)
         except Exception as exc:  # noqa: BLE001 - capture failure crosses thread boundary
             self._failure = exc
             logger.error(

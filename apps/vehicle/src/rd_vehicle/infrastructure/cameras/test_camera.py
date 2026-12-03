@@ -4,6 +4,7 @@ import zlib
 
 import numpy as np
 
+from .read_pacer import ReadPacer
 from .thread_camera import ThreadCamera
 
 
@@ -15,6 +16,7 @@ class TestCamera(ThreadCamera):
         self._seed = seed + zlib.crc32(name.encode())
         self._rng = np.random.default_rng(self._seed)
         self._base_color = self._rng.integers(20, 180, 3, dtype=np.uint8)
+        self._read_pacer = None
         self.diagnostics = {
             "backend": "synthetic",
             "seed": self._seed,
@@ -22,6 +24,9 @@ class TestCamera(ThreadCamera):
             "height": height,
             "target_fps": fps,
         }
+
+    def _open(self):
+        self._read_pacer = ReadPacer(self.fps)
 
     def _read(self):
         frame = np.empty((self.height, self.width, 3), dtype=np.uint8)
@@ -33,3 +38,6 @@ class TestCamera(ThreadCamera):
         for bit in range(min(32, self.width)):
             frame[: min(8, self.height), bit] = 255 if sequence & (1 << bit) else 0
         return frame
+
+    def _after_read(self, *, has_frame):
+        self._read_pacer.wait(self._stop)

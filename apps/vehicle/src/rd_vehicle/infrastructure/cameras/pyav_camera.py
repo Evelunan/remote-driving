@@ -37,7 +37,6 @@ class PyAVCamera(ThreadCamera):
             30 if fps is None else fps,
             camera_name,
             pixel_format=pixel_format,
-            pace_reads=False,
         )
         self.camera_id = camera_id
         self.pixel_format = pixel_format
