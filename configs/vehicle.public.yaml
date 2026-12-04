@@ -1,67 +1,108 @@
-# 公网车辆端配置：从 vehicle.lan.yaml 复制，服务端改为 8.153.81.13。
-# 车辆端仍使用现场 ROS2 底盘和四路物理摄像头；相机路径按现场 USB 拓扑保持不变。
-environment: production
+# 公网车辆端配置：以完整车辆端模板为骨架，底盘、相机和安全参数沿用当前 LAN 配置。
+# 车辆端通过 8.153.81.13 连接公网服务端；服务端证书由部署方手动发放到 configs/tls/。
+environment: production # development / production；公网使用 production 和 WSS。
+session: 1234 # 控制会话编号；须与服务端 vehicle 身份的 sessions 授权一致。
+room: "1234" # 信令/视频房间；须与服务端 vehicle 身份的 rooms 授权一致。
+controller: ros2 # none / mock / ros2 / serial；当前沿用 LAN 的 ROS2 实车控制。
+encoder_workers: null # null=使用 aiortc 默认；配置 camera.encoding 时须改为 1..32。
+components: [control, media] # control / media；当前同时启动控制和媒体组件。
+processes:
+  heartbeat_interval_s: 0.1 # control/media 子进程心跳发送间隔（秒）。
+  heartbeat_timeout_s: 1.0 # 判定子进程失联的时限（秒）。
+  startup_timeout_s: 15.0 # 等待子进程启动成功的时限（秒）。
+  shutdown_timeout_s: 5.0 # 请求子进程正常退出的等待时限（秒）。
+  kill_timeout_s: 1.0 # 正常退出超时后，强制回收前额外等待（秒）。
+video:
+  primary_view: front # front / back / left / right；当前默认前视为主视角。
+  stale_frame_ms: 500 # 画面超过此年龄视为过期并触发安全策略（毫秒）。
+  recovery_ms: 500 # 画面恢复后重新认可前需要稳定的时长（毫秒）。
+  max_capture_age_ms: 300 # 发送端允许的视频采集帧最大年龄（毫秒）。
 logging:
-  level: INFO
-  directory: ../logs/vehicle-public
-session: 1234
-room: "1234"
-components: [control,media]
-controller: ros2
-ros2:
-  cmd_vel_topic: /cmd_vel_remote
-feedback:
-  enabled: true
-  topic: /vehicle_status
-  wheel_speed_unit: m/s
-  send_hz: 10
-  stale_timeout_ms: 300
-camera_fallback_source: null
-encoder_workers: null
+  level: INFO # DEBUG / INFO / WARNING / ERROR
+  directory: ../logs/vehicle-public # null=stderr；此处写入公网车辆端独立日志目录。
 credentials:
-  token_env: RD_VEHICLE_TOKEN
+  token_env: RD_VEHICLE_TOKEN # 存放车辆身份令牌的环境变量名，不能填写令牌值。
 network:
-  signaling_url: wss://8.153.81.13:8765
-  signaling_ca_file: tls/server-public.pem
-  quic_host: 8.153.81.13
-  quic_port: 4433
-  quic_server_name: 8.153.81.13
-  quic_ca_file: tls/server-public.pem
-  ice_servers: []
+  signaling_url: wss://8.153.81.13:8765 # 公网服务端 WSS 地址；端口须匹配 server.public.yaml。
+  signaling_ca_file: tls/server-public.pem # 手动发放的自签名服务端证书。
+  signaling_ping_interval_s: 20 # WebSocket 心跳发送间隔（秒）。
+  signaling_ping_timeout_s: 20 # 等待 WebSocket 心跳响应时限（秒）。
+  signaling_send_timeout_s: 3 # 信令发送超时（秒）。
+  signaling_close_timeout_s: 3 # 信令连接关闭超时（秒）。
+  signaling_max_message_bytes: 65536 # 最大信令消息字节数（上限 1048576）。
+  quic_host: 8.153.81.13 # QUIC 中继公网可达地址，不能填 0.0.0.0。
+  quic_port: 4433 # 服务端 QUIC 中继 UDP 端口。
+  quic_server_name: 8.153.81.13 # TLS 校验名称，必须匹配证书 IP SAN。
+  quic_ca_file: tls/server-public.pem # QUIC 信任同一张自签名服务端证书。
+  idle_timeout_s: 10 # QUIC 连接空闲超时（秒）。
+  reconnect_delay_s: 1 # 连接失败后的重试间隔（秒）。
+  register_timeout_s: 5 # QUIC 认证注册等待时限（秒，最大 60）。
+  ice_servers: [] # 空数组=不配置 STUN/TURN；跨 NAT 无法直连时需按模板添加 STUN/TURN。
+  # 示例：
+  # ice_servers:
+  #   - urls: ["stun:stun.example.com:3478"]
+  #   - urls: ["turn:turn.example.com:3478?transport=udp", "turns:turn.example.com:5349"]
+  #     username_env: RD_TURN_USERNAME
+  #     credential_env: RD_TURN_PASSWORD
 control:
-  send_hz: 50
-  input_timeout_ms: 200
-  command_timeout_ms: 300
-  max_clock_skew_ms: 50
+  send_hz: 50 # 控制指令发送频率（Hz）。
+  input_timeout_ms: 200 # 输入持续无更新多久后失效（毫秒）。
+  command_timeout_ms: 300 # 车辆端接受控制指令的最大年龄（毫秒）。
+  max_clock_skew_ms: 50 # 控制时钟偏差上限（毫秒）。
 motion:
-  max_linear_mps: 5.0
-  max_angular_radps: 2.0
+  max_linear_mps: 5.0 # 当前 LAN 线速度限值（米/秒）；实车部署前须确认安全性。
+  max_angular_radps: 2.0 # 当前 LAN 角速度限值（弧度/秒）；实车部署前须确认安全性。
+ros2:
+  cmd_vel_topic: /cmd_vel_remote # 当前 LAN 远程驾驶速度指令话题。
+feedback:
+  enabled: true # 沿用 LAN 配置，启用 ROS2 车辆状态反馈。
+  topic: /vehicle_status # ROS2 底盘反馈绝对话题。
+  wheel_speed_unit: m/s # m/s / km/h；须与反馈发布节点的实际单位一致。
+  send_hz: 10 # 反馈发送/读取频率（Hz，最大 50）。
+  stale_timeout_ms: 300 # 反馈超过此年龄视为过期（毫秒）。
+serial:
+  port: /dev/ttyUSB0 # controller=serial 时使用；当前 controller=ros2，不会打开该设备。
+  baud_rate: 115200 # 串口波特率，须与控制器固件一致。
+  read_timeout_s: 0.02 # 串口读取超时（秒）。
+  write_timeout_s: 0.02 # 串口写入超时（秒）。
+  template_hex: "CD 0A 01 00 00 00 00 00 00 00 00 00 00" # 13 字节命令模板。
+# 相机设备路径和参数完整沿用 vehicle.lan.yaml；按现场 USB 拓扑确认后再运行。
 cameras:
-  - name: front
+  - name: front # front / back / left / right，名称不能重复。
     source: "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.1:1.0-video-index0"
-    width: 640
-    height: 480
-    fps: 30
-    capture_backend: pyav
+    width: 640 # 图像宽度，必须为偶数。
+    height: 480 # 图像高度，必须为偶数。
+    fps: 30 # 采集帧率（最大 240）。
+    encoding: null # null=默认编码；或设置下方 VP8 目标码率预算，同时配置 encoder_workers。
+    # encoding:
+    #   target_bitrate_bps: 500000 # 目标码率（bps），不是含网络开销的硬上限。
+    #   min_bitrate_bps: 250000 # 最小目标码率；要求 10000 <= min <= target <= max <= 50000000。
+    #   max_bitrate_bps: 1500000 # 最大目标码率。
+    #   max_threads: null # null=库默认；或 1..16。
+    capture_backend: pyav # opencv / pyav；当前 LAN 使用 pyav。
+    capture_pixel_format: bgr24 # bgr24 / yuv420p。
   - name: back
     source: "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:1.1:1.0-video-index0"
     width: 640
     height: 480
     fps: 30
+    encoding: null
     capture_backend: pyav
+    capture_pixel_format: bgr24
   - name: left
     source: "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.2:1.0-video-index0"
     width: 640
     height: 480
     fps: 30
+    encoding: null
     capture_backend: pyav
+    capture_pixel_format: bgr24
   - name: right
     source: "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.3:1.0-video-index0"
     width: 640
     height: 480
     fps: 30
+    encoding: null
     capture_backend: pyav
-video:
-  primary_view: front
-  stale_frame_ms: 500
-  recovery_ms: 500
+    capture_pixel_format: bgr24
+camera_fallback_source: null # null=关闭；或指定 front/back/left/right 复用缺失视角。
