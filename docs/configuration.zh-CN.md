@@ -43,7 +43,7 @@ rd-server --config /path/server.yaml --services signaling --set signaling.port=8
 
 旧信令模块内的 `server.yaml` 和缓存加载器已移除，入口统一为 `rd-server`。字段映射：`ping_interval` → `signaling.ping_interval_s`，`ping_timeout` → `signaling.ping_timeout_s`，`max_message_size` → `signaling.max_message_bytes`；host、port、max_peers_per_room 移入 signaling。
 
-信令和中继可分别配置监听地址和 TLS 路径。生产信令使用 WSS，旧开发模式仅支持显式启用的本机回环。QUIC 的 `idle_timeout_s`、`register_timeout_s` 分别限制传输空闲和注册等待，`max_control_age_ms` 限制控制窗口，`max_clock_skew_ms` 用于独立遥测与停车状态，`max_datagram_bytes` 和 `max_rpc_bytes` 限定消息大小。旧配置中的 `lease_ttl_s` 仍可读取，直接控制协议不使用它。
+信令和中继可分别配置监听地址和 TLS 路径。生产信令使用 WSS，旧开发模式仅支持显式启用的本机回环。QUIC 的 `idle_timeout_s`、`register_timeout_s` 分别限制传输空闲和注册等待，`takeover_timeout_s` 限制驾驶端申请到车辆本地 READY 的等待时间，`max_control_age_ms` 限制控制窗口，`max_clock_skew_ms` 用于独立遥测与停车状态，`max_datagram_bytes` 和 `max_rpc_bytes` 限定消息大小。旧配置中的 `lease_ttl_s` 仍可读取；direct-control/6 的 generation 租约由 Car_jetson 本地管理，不使用这个网络兼容字段。
 
 回退须匹配对应版本的制品与配置；新文件不能直接交给旧入口。认证连接不降级为匿名连接。三应用正式入口均使用认证 v2；后续发布文档会补充完整协同升级/回退演练。
 
@@ -67,7 +67,7 @@ rd-server --config /path/server.yaml --services signaling --set signaling.port=8
 
 两端 `--dump-config` 不加载 Qt、OpenCV、ROS，也不解析秘密；`--check-config` 校验所选模块的本地凭据/证书，车辆选 ROS2 时检查 rclpy 导入，不创建 ROS 节点，不打开 USB/相机/串口，不连接网络。依赖导入通过不意味着真实设备可用。
 
-真实 ROS2 控制需启动车辆端之外的底盘转换节点和驱动。ROS2 Humble / `Car_jetson/real_ws` 的分终端启动命令、话题查询及底盘输出条件见[车辆端 ROS2 控制器与底盘启动](../apps/vehicle/README.md#ros2-控制器与底盘启动)。
+真实 ROS2 控制需在车辆端之外运行底盘基础服务和 Car_jetson `ProcessManager`；远控转换节点由本地接管事务按需启动，不能人工常驻。接口查询、接管顺序及底盘输出条件见[车辆端 ROS2 控制器与底盘启动](../apps/vehicle/README.md#ros2-控制器与底盘启动)。
 
 旧配置不再隐式兼容，迁移时显式使用以下字段（禁止混用不同单位）：
 
@@ -83,7 +83,7 @@ rd-server --config /path/server.yaml --services signaling --set signaling.port=8
 | 串口全局配置 | `serial.port` / baud_rate / read_timeout_s / write_timeout_s / template_hex |
 | VID/PID 推测相机索引、硬编码四路参数 | `cameras` 数组，各路 source / width / height / fps |
 
-`ros2.cmd_vel_topic` 必须是非空的绝对 ROS 话题名，类型化默认值为 `/cmd_vel`。`vehicle.lan.yaml` 显式使用 `/cmd_vel_remote`；该值在创建 ROS 控制器时注入，正常指令、停车请求和关闭时的零速请求都复用同一个发布器。`--check-config` 会完成字段校验和依赖导入，但不会初始化 rclpy 或创建 ROS 节点。
+`ros2.cmd_vel_topic` 必须是非空的绝对 ROS 话题名，类型化默认值为 `/cmd_vel`。`vehicle.lan.yaml` 显式使用 `/cmd_vel_remote`；该值在创建 ROS 控制器时注入，正常指令、停车请求和关闭时的零速请求都复用同一个发布器。`ros2.takeover_enabled` 默认为 false；启用时要求 `controller: ros2` 和 `feedback.enabled: true`，并使用配置中的 Begin/End/State 绝对服务名和 Lease 绝对话题名。`takeover_service_timeout_s` 只限制单次本地服务调用，服务端完整接管事务另受 `relay.takeover_timeout_s` 限制。`--check-config` 会完成字段校验和依赖导入，但不会初始化 rclpy 或创建 ROS 节点。
 
 相机 name 仅接受当前四视角 front/back/left/right，不允许重复；source 可为 synthetic、非负设备索引或设备路径。推荐 Linux `/dev/v4l/by-id/…` 稳定路径。尺寸必须为正偶数，FPS 为 (0, 240]；各路实际硬件参数需检查协商日志。数组整体替换，未配置的视角显示无信号。
 
@@ -119,7 +119,7 @@ feedback:
 
 `request_hz` 是请求频率，范围 `(0, 50]`。`max_age_ms` 是底盘反馈的有效期预算，范围为整数 `1..10000`。驾驶端从预算中扣除车辆报告的采样年龄和本机测得的请求往返耗时，将剩余的有效期交给 Qt。启停控制时使用同一个状态流，有效期由 `feedback.max_age_ms` 独立配置。ROS 消息年龄在车辆主机上计算，跨机传输和显示使用本机单调计时。[反馈协议](control-protocol-v2.zh-CN.md#已实现的中继业务)
 
-三应用与共享包须配套升级至注册修订 `direct-control/5`。使用 `direct-control/4` 或更旧修订注册会收到 `protocol_upgrade_required`。[车辆端验收步骤](../apps/vehicle/README.md#ros2-底盘状态反馈)
+三应用与共享包须配套升级至注册修订 `direct-control/6`。使用 `direct-control/5` 或更旧修订注册会收到 `protocol_upgrade_required`。[车辆端验收步骤](../apps/vehicle/README.md#ros2-底盘状态反馈)
 
 ### 摄像头不足时复用画面
 

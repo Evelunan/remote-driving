@@ -26,94 +26,57 @@ uv run --package rd-vehicle rd-vehicle --config configs/vehicle.mock.yaml --comp
 
 ## ROS2 控制器与底盘启动
 
-当前现场使用 ROS2 Humble、Python 3.10.12 和底盘工作区 `/home/akun/workspace/Car_jetson/real_ws`。下面的命令由操作者在各终端手动执行；其他机器需替换安装路径，并确保各终端的 `ROS_DOMAIN_ID` 与底盘一致。
+当前现场使用 ROS2 Humble、Python 3.10.12 和 Car_jetson 工作区。`rd-vehicle control` 是常驻接管代理；`cmdvel_2_ecu` 的远控实例由 Car_jetson `ProcessManager` 在接管事务中启动和停止，不能再按旧手册人工常驻启动。
 
 控制链路为：
 
 ```text
-rd-vehicle → /cmd_vel_remote（geometry_msgs/msg/Twist）
-           → cmdvel_2_ecu → /ecu（yunle_msgs/msg/Ecu）
-           → chassis_driver → 底盘
+驾驶端 request_takeover
+  → relay 接管事务
+  → rd-vehicle 常驻代理
+  → /process_manager/begin_remote_control
+  → ProcessManager 停止导航控制组并确认 /ecu 所有权释放
+  → remote_control.launch.py
+  → cmdvel_2_ecu(control_context=remote_exclusive)
+  → /cmd_vel_remote → /ecu → chassis_driver → 底盘
 ```
 
-`cmdvel_2_ecu` 和 `chassis_driver` 来自上述底盘工作区，不随 `rd-vehicle` 自动启动。若整车驱动已经启动相关节点，不要重复启动。
+`chassis_driver`、`/vehicle_status` 和基础传感器继续由车辆基础服务常驻。导航执行组和远控执行组互斥，`/ecu` 任意时刻最多允许一个发布者。车辆代理只有在本地状态到达 `remote_ready` 后才上报服务端，服务端随后才创建控制 epoch。正常结束和故障结束都不自动恢复旧导航任务。
 
-1. **终端一：启动转换节点，保持运行。**
+车辆配置至少包含：
 
-   ```bash
-   source /opt/ros/humble/setup.bash
-   source /home/akun/workspace/Car_jetson/real_ws/install/setup.bash
+```yaml
+controller: ros2
+ros2:
+  cmd_vel_topic: /cmd_vel_remote
+  takeover_enabled: true
+  takeover_service_timeout_s: 3
+feedback:
+  enabled: true
+  topic: /vehicle_status
+```
 
-   ros2 run cmdvel_2_ecu cmdvel_2_ecu --ros-args \
-     --params-file /home/akun/workspace/Car_jetson/real_ws/install/cmdvel_2_ecu/share/cmdvel_2_ecu/config/config.yaml \
-     -p cmd_vel_topic:=/cmd_vel_remote \
-     -p require_localization:=false
-   ```
+启用前按顺序完成：
 
-   正常会输出类似：
+1. 构建并部署匹配的 Car_jetson 分支，加载 ROS 和该工作区 overlay；确认新增消息/服务接口可见。
+2. 按 Car_jetson 既有部署方式启动基础服务和 `ProcessManager`。已有底盘驱动或 ProcessManager 时只查询，不重复启动。
+3. 确认待机时没有远控转换器，导航未运行时 `/ecu` 发布者为 0；导航运行时只能有导航转换器一个发布者。
+4. 提供有效的 `RD_VEHICLE_TOKEN`，启动 `.venv/bin/rd-vehicle --config configs/vehicle.lan.yaml`；仅排查控制面时可增加 `--components control`。
+5. 驾驶端点击开始后观察 `remote_requested → stopping_navigation → waiting_measured_stop → releasing_ecu_owner → starting_remote → remote_ready`，随后才应出现新 epoch 和回中提示。
 
-   ```text
-   /cmd_vel_remote → /ecu 节点已启动 (require_localization=False)
-   ```
-
-2. **终端二：查询转换节点和话题。**
-
-   ```bash
-   source /opt/ros/humble/setup.bash
-   source /home/akun/workspace/Car_jetson/real_ws/install/setup.bash
-
-   ros2 node list --no-daemon
-   ros2 topic info /cmd_vel_remote --verbose --no-daemon
-   ros2 param get /cmdvel_to_ecu cmd_vel_topic
-   ros2 param get /cmdvel_to_ecu require_localization
-   ```
-
-   预期看到节点 `/cmdvel_to_ecu`。仅启动一个转换节点、尚未启动车辆端或其他发布者时，话题信息应包含：
-
-   ```text
-   Type: geometry_msgs/msg/Twist
-   Publisher count: 0
-   Subscription count: 1
-   ```
-
-   此时发布者为 `0` 正常，表示转换器已等待输入；两个参数应分别为 `/cmd_vel_remote` 和 `False`。远程模式不得同时启动 Nav2 配置的第二个转换器。`--check-config` 不创建 ROS 节点，不能代替这里的启动步骤。
-
-3. **终端三：需要连接真实底盘时，启动底盘驱动，保持运行。**
-
-   这一步会打开底盘通信；如果整车驱动已经运行，不要重复启动。启动前核对底盘工作区中 launch 文件的车型、网卡及 CAN 网络地址。
-
-   ```bash
-   source /opt/ros/humble/setup.bash
-   source /home/akun/workspace/Car_jetson/real_ws/install/setup.bash
-
-   ros2 launch chassis_driver chassis_driver.launch.py
-   ```
-
-4. **终端四：启用车辆端的 ROS2 控制器。**
-
-   先通过环境提供有效的 `RD_VEHICLE_TOKEN`，并核对配置的服务地址、CA、session、room、相机路径和运动限值。以下命令使用现场局域网配置，同时启动 ROS2 控制组件和媒体服务。驾驶端选择「连接视频」后，车辆才开始采集并发送四路视频。[车辆端局域网配置](../../configs/vehicle.lan.yaml)
-
-   ```bash
-   source /opt/ros/humble/setup.bash
-   source /home/akun/workspace/Car_jetson/real_ws/install/setup.bash
-   cd /home/akun/workspace/my-driving
-
-   .venv/bin/rd-vehicle --config configs/vehicle.lan.yaml
-   ```
-
-   仅排查控制接口时，可在同一命令中增加 `--components control`，不打开摄像头。已有车辆端实例时，先结束旧实例再启动。`configs/vehicle.lan.yaml` 的 `ros2.cmd_vel_topic` 为 `/cmd_vel_remote`；返回终端二查询该话题，单实例下预期新增发布节点 `cmd_vel_publisher`，发布者和转换器订阅者各为 `1`。
-
-车辆端的 `Command received and accepted` 日志表示指令已被控制监护接收；ROS 发布成功也不代表底盘已执行。远程配置关闭 LIO 定位门控，但 `cmdvel_2_ecu` 仍只有在 `/vehicle_status` 反馈新鲜且 `is_autodrive=true` 时才下发 `/ecu`，反馈超时阈值由底盘配置 `input_timeout_sec` 决定，当前为 `0.20 s`。只有转向输入、`throttle=0` 时，车辆端请求的线速度仍为零。
-
-如果收到指令却没有底盘响应，在终端二查询以下信息；`echo` 命令只订阅消息，5 秒未收到消息会超时退出：
+只读检查示例：
 
 ```bash
-timeout 5s ros2 topic echo /cmd_vel_remote geometry_msgs/msg/Twist --once --no-daemon
+source /opt/ros/humble/setup.bash
+source /home/akun/workspace/Car_jetson/real_ws/install/setup.bash
+ros2 interface show multi_map_navigation_msgs/srv/BeginRemoteControl
+ros2 service list --no-daemon | grep /process_manager
+ros2 topic info /process_manager/remote_control_lease --verbose --no-daemon
 timeout 5s ros2 topic echo /vehicle_status yunle_msgs/msg/VehicleStatus --once --no-daemon
 ros2 topic info /ecu --verbose --no-daemon
 ```
 
-依次确认 `/cmd_vel_remote` 有实际输入、`/vehicle_status` 持续更新且自动驾驶状态允许输出，以及 `/ecu` 有底盘驱动订阅。节点数量和话题可见只说明通信端点被发现，不能作为实际停车或运动的确认。
+车辆端的 `Command received and accepted` 日志仅表示指令已被控制监护接收；ROS 发布成功也不代表底盘已执行。`remote_exclusive` 仍强制 `/vehicle_status` 新鲜、`is_autodrive=true`、输入超时、限幅和唯一 `/ecu` 所有权。节点数量和话题可见只说明通信端点被发现，不能作为实际停车或运动确认。`cur_speed` 单位、制动和硬件 watchdog 未完成匹配车型闭环前，不得进行真实运动验收。
 
 ## ROS2 底盘状态反馈
 
@@ -138,7 +101,7 @@ feedback:
 
 以下步骤由操作者执行，本次开发未启动真实 ROS 节点或实车程序：
 
-1. 配套升级服务端、车辆端、驾驶端及共享包，注册修订为 `direct-control/5`。`direct-control/4` 或更旧修订会收到 `protocol_upgrade_required`。回退时恢复配套旧版本和旧配置。
+1. 配套升级服务端、车辆端、驾驶端及共享包，注册修订为 `direct-control/6`。`direct-control/5` 或更旧修订会收到 `protocol_upgrade_required`。回退时恢复配套旧版本和旧配置。
 2. 按上文准备 ROS 和底盘环境；已有驱动时查询即可，不重复启动。检查消息定义、发布者和一次反馈：
 
    ```bash

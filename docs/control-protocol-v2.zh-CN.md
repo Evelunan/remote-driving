@@ -1,6 +1,6 @@
 # 控制协议 v2
 
-当前协议组合为 QUIC ALPN `rd-control/2`、Datagram 格式 v2 和注册修订 `direct-control/5`。三端须配套升级。
+当前协议组合为 QUIC ALPN `rd-control/2`、Datagram 格式 v2 和注册修订 `direct-control/6`。三端须配套升级。
 
 ## 连接与可靠消息
 
@@ -36,7 +36,7 @@ TLS QUIC 的 ALPN 固定为 `rd-control/2`；完成握手后才处理业务消�
 | 2 EXECUTION | uint8 status、uint64 completed_at_ms | 执行结果；status=1 表示设备 API 完成，2 拒绝、3 控制器未启用、4 已失效；不是实测车速/停车 |
 | 3 TELEMETRY | float32 linear_mps、angular_radps | 来自传感器的真实测量；未接入传感器时不发送伪造值 |
 | 4 STOP_STATUS | uint8 requested、confirmed | 两字段只允许 0/1；请求与物理确认分开，没有真实反馈时 confirmed=0 |
-| 6 VEHICLE_STATUS | uint8 有效位掩码、四个 float32、四个 uint8 | 旧版直接推送的底盘状态。保留原编码，`direct-control/5` 中继跳过此类型 |
+| 6 VEHICLE_STATUS | uint8 有效位掩码、四个 float32、四个 uint8 | 旧版直接推送的底盘状态。保留原编码，`direct-control/6` 中继跳过此类型 |
 | 7 VEHICLE_STATUS_REQUEST | 16 字节非零请求 ID | 驾驶端请求底盘状态，`source_time_ms` 为 0 |
 | 8 VEHICLE_STATUS_REPLY | 16 字节请求 ID、uint16 `sample_age_ms`、21 字节底盘状态 | 车辆端回显请求 ID，年龄为准备发送时的原始采样年龄，范围 0–10000 毫秒 |
 
@@ -56,7 +56,7 @@ TLS QUIC 的 ALPN 固定为 `rd-control/2`；完成握手后才处理业务消�
 
 ## 已实现的中继业务
 
-三端与共享包须匹配注册修订 `direct-control/5`。使用 `direct-control/4` 或更旧修订注册会收到 `protocol_upgrade_required`。
+三端与共享包须匹配注册修订 `direct-control/6`。使用 `direct-control/5` 或更旧修订注册会收到 `protocol_upgrade_required`。
 
 注册 RPC 为 `register(token, role, session, revision)`。令牌确定身份，申报的角色必须与服务端配置相符。只有 driving/vehicle 角色可注册对应 session。车端绑定独占，冲突连接不能覆盖已有绑定，同一连接不能二次注册切换身份。注册响应包含连接专用的 `status_stream` 和中继的 `idle_timeout_s`。已注册客户端以双方配置中较短空闲超时的三分之一为间隔调用 `clock({})` 保活。
 
@@ -64,11 +64,13 @@ TLS QUIC 的 ALPN 固定为 `rd-control/2`；完成握手后才处理业务消�
 
 车端收到 ROS 消息时，用车辆主机的系统时间和 `header.stamp` 计算初始采样年龄，再用本机单调时钟累计后续等待时间。当有新鲜且尚未发送的样本，车辆按设定的频率上限回复。驾驶端以本机单调时钟记录请求发出时刻 `t0`，反馈截止时刻为 `t0 + (feedback.max_age_ms - sample_age_ms)`，所有量换算到同一时间单位。请求往返耗时和 Qt 排队都计入这个预算。默认预算为 300 毫秒，若车端报告年龄为 20 毫秒且请求发出 120 毫秒后收到响应，该值还可显示 160 毫秒。底盘反馈有效期无需跨主机比较系统时间。
 
-同一会话各保留一条已认证驾驶连接与车辆连接。双方到齐后，中继在可靠流上向双方发送 `control_route` 事件，携带 `revision`、`epoch` 与 `vehicle_principal`。缺少对端时，后两个字段均为空。端点只接受当前连接上更新的事件版本。配对期间，车端在后台滚动发布有效窗口。
+同一会话各保留一条已认证驾驶连接与车辆连接。注册只建立状态通道，中继发送的 `control_route` 携带 `revision`、`epoch`、`vehicle_principal` 和 `request_id`；车辆在线但尚未接管时，principal 非空而 epoch/request_id 均为空。端点只接受当前连接上更新的事件版本。
 
-点击开始后，驾驶端直接发送新采样。中继核对配对身份、序号和窗口，首条可以是制动、油门或转向。车端执行后返回的 ACK 须与该代次中已转发指令的序号、原始采样时间和时效相符。中继最多保留最近 64 个样本用于匹配。
+驾驶端点击开始后生成 UUID，并调用 `request_takeover({request_id})`。服务端每个 session 只允许一个接管事务，向当前车辆发送 `takeover_requested`。车辆代理调用 Car_jetson 本地接管服务并持续发布 generation 绑定的本地租约，再用 `report_takeover_state` 上报阶段。只有当前车辆报告匹配的 `remote_ready(request_id, local_generation)` 后，中继才创建 route/epoch。申请可用 `cancel_takeover({request_id})` 取消；申请超时、任一端断线或凭据失效也会撤销事务并通知车辆释放本地控制权。
 
-驾驶端或车端可通过可靠消息 `stop_control({epoch})` 停止当前代次。中继清理待发命令；若双方仍在线，会自动分配新的代次。旧代次的停止请求不能打断新代次。断线或凭据失效立即取消原有配对。设备端独立监护控制超时和执行失败。
+每个新 epoch 都同时在驾驶端和车端进入回中门控。驾驶端丢弃 route 创建前采集的输入，油门和转向未归零时不发送运动目标；制动输入可以被立即转成零油门、零转向的制动指令。车端 `ControlSupervisor` 在接受一条中立输入前不调用控制器执行运动值。执行后的 ACK 仍须与当前代次中已转发指令的序号、原始采样时间和时效相符，中继最多保留最近 64 个样本用于匹配。
+
+驾驶端或车端可通过可靠消息 `stop_control({request_id, epoch})` 停止当前代次。中继先使 epoch 失效、清理待发命令，再通知车辆释放本地 generation；双方仍在线也不会自动分配下一代次。旧 request、旧 generation 或旧 epoch 不能改变新事务。输入/ACK 超时和执行失败会结束当前事务；再次控制需要新的接管请求。网络断线时，仍保持驾驶员控制意图的客户端可以在重连后生成新 request 重新申请，但仍须获得新的本地 READY、epoch 和回中。
 
 `clock({})` 返回服务器 Unix 毫秒，可用于客户端时钟诊断；它不授予权限，也不能延长注册期限。未完成注册的连接会在 register_timeout_s 后关闭。旧协议仅在显式回环开发模式下运行，与认证 v2 使用不同 ALPN 约束。
 

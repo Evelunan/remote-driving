@@ -1,6 +1,6 @@
 # 驾驶端主动接管：my-driving 车辆端接入 Car_jetson 总体方案
 
-记录日期：2026-12-04。状态：一期实施基线，尚未实施。
+记录日期：2026-12-04。状态：一期软件实现完成，待 ROS 联调、台架与实车验收。
 
 本文依据 2026-12-04 对以下当前工作树、远端 `main` 和相关测试的检查整理：
 
@@ -16,7 +16,7 @@
 > `Car_jetson` 在本机安全释放原控制链、建立远程执行链并明确返回就绪后，平台才允许
 > 新代次驾驶指令到达车辆。
 
-本文只修改设计文档，不启动 ROS2、底盘、导航或远控程序，不向车辆发布运动指令。
+本轮实现只执行软件构建、单元测试和回环网络测试，没有启动真实底盘、导航或远控程序，也没有向车辆发布运动指令。`cur_speed` 单位、制动和 watchdog 的匹配车型验证仍是实车启用前置条件。
 
 ## 1. 结论
 
@@ -454,7 +454,7 @@ apps/driving/src/rd_driving/
 apps/vehicle/src/rd_vehicle/
   application/control_client.py
   infrastructure/controller/ros2_cmd_vel_controller.py
-  infrastructure/controller/remote_control_bridge.py   # 新增
+  infrastructure/controller/ros2_remote_control.py    # 新增
   main.py
 
 packages/rd-core/src/rd_core/
