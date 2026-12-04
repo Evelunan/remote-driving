@@ -35,7 +35,9 @@ rd-server --config /path/server.yaml --services signaling --set signaling.port=8
 
 ## 示例与迁移
 
+- [server.template.yaml](../configs/server.template.yaml)、[vehicle.template.yaml](../configs/vehicle.template.yaml)、[driving.template.yaml](../configs/driving.template.yaml)：三端完整配置模板，包含所有配置字段及用途注释；按本机、局域网或公网环境复制并修改。模板中的令牌仅写环境变量名，不能填写令牌值。
 - [server.yaml](../configs/server.yaml)：认证双模块示例；用 `--services relay` 或 `--services signaling` 可分别部署。
+- [server.public.yaml](../configs/server.public.yaml)：公网源码测试示例，监听所有网卡；开放公网前需准备匹配服务端地址的 TLS 证书并配置防火墙。
 - [server.local.yaml](../configs/server.local.yaml)：显式旧协议、本机 signaling；仅供旧协议回归；新版媒体客户端不降级到匿名信令。
 - [server.signaling.yaml](../configs/server.signaling.yaml)：认证 WSS 示例，需部署方提供证书和三个令牌环境变量。相对 TLS 路径在 `configs/tls/` 下解析。
 

@@ -1,0 +1,84 @@
+# 通用车辆端配置模板：复制后按本机 / 局域网 / 公网和实车硬件修改。
+# 默认 mock + synthetic，只用于软件/网络联调，不会连接真实底盘或摄像头。
+environment: development # development / production；production 要求 signaling_url 使用 wss://。
+session: 1234 # 控制会话编号，0..65535；须与服务端 vehicle 身份 sessions 授权一致。
+room: "1234" # 信令/视频房间；须与服务端 vehicle 身份 rooms 授权一致。
+controller: mock # none / mock / ros2 / serial；实车按接口选 ros2 或 serial，先在仿真中验证。
+encoder_workers: null # null=使用 aiortc 默认；启用下方 camera.encoding 时须设为 1..32。
+components: [control, media] # control / media；可单独运行 [control] 或 [media]，不能重复/留空。
+processes:
+  heartbeat_interval_s: 0.1 # control/media 子进程心跳发送间隔（秒）。
+  heartbeat_timeout_s: 1.0 # 判定子进程失联的时限（秒）。
+  startup_timeout_s: 15.0 # 等待子进程启动成功的时限（秒）。
+  shutdown_timeout_s: 5.0 # 请求子进程正常退出的等待时限（秒）。
+  kill_timeout_s: 1.0 # 正常退出超时后，强制回收前额外等待（秒）。
+video:
+  primary_view: front # front / back / left / right；需对应已配置摄像头名称。
+  stale_frame_ms: 500 # 画面超过此年龄视为过期并触发安全策略（毫秒）。
+  recovery_ms: 500 # 画面恢复后重新认可前需要稳定的时长（毫秒）。
+  max_capture_age_ms: 300 # 发送端允许的视频采集帧最大年龄（毫秒）。
+logging:
+  level: INFO # DEBUG / INFO / WARNING / ERROR
+  directory: null # null=stderr；或填写可写日志目录。
+credentials:
+  token_env: RD_VEHICLE_TOKEN # 存放车辆身份令牌的环境变量名；不要把令牌写在 YAML。
+network:
+  signaling_url: wss://localhost:8765 # 本机/LAN/公网的服务端 URL；production 必须 wss://，端口须匹配服务端。
+  signaling_ca_file: tls/ca.pem # 信令 TLS 信任证书；公有 CA 可用系统信任时可为 null；自签名须指向服务端证书/CA。
+  signaling_ping_interval_s: 20 # WebSocket 心跳发送间隔（秒）。
+  signaling_ping_timeout_s: 20 # 等待 WebSocket 心跳响应时限（秒）。
+  signaling_send_timeout_s: 3 # 信令发送超时（秒）。
+  signaling_close_timeout_s: 3 # 信令连接关闭超时（秒）。
+  signaling_max_message_bytes: 65536 # 最大信令消息字节数（上限 1048576）。
+  quic_host: localhost # QUIC 中继可达地址：本机、内网或公网 IP/域名；不能填 0.0.0.0。
+  quic_port: 4433 # 服务端 QUIC 中继 UDP 端口。
+  quic_server_name: localhost # TLS 证书校验名称；必须匹配证书 SAN，通常为服务域名或 IP。
+  quic_ca_file: tls/ca.pem # QUIC 信任证书；应信任同一服务端证书/CA。
+  idle_timeout_s: 10 # QUIC 连接空闲超时（秒）。
+  reconnect_delay_s: 1 # 连接失败后的重试间隔（秒）。
+  register_timeout_s: 5 # QUIC 认证注册等待时限（秒，最大 60）。
+  ice_servers: [] # WebRTC ICE 服务器；空数组=不配置 STUN/TURN，优先尝试直连。
+  # 跨 NAT 可添加 STUN/TURN；TURN 要提供用户名和密码环境变量，不能写凭据到 urls：
+  # ice_servers:
+  #   - urls: ["stun:stun.example.com:3478"]
+  #   - urls: ["turn:turn.example.com:3478?transport=udp", "turns:turn.example.com:5349"]
+  #     username_env: RD_TURN_USERNAME
+  #     credential_env: RD_TURN_PASSWORD
+control:
+  send_hz: 50 # 控制指令发送频率（Hz）。
+  input_timeout_ms: 200 # 输入持续无更新多久后视为失效（毫秒）；须大于一个发送周期且小于 command_timeout_ms。
+  command_timeout_ms: 300 # 车辆端接受控制指令的最大年龄（毫秒）。
+  max_clock_skew_ms: 50 # 控制时钟偏差上限（毫秒）；须小于 command_timeout_ms。
+motion:
+  max_linear_mps: 5.0 # 线速度限值（米/秒）；必须结合车辆实测安全限值调整。
+  max_angular_radps: 2.0 # 角速度限值（弧度/秒）；必须结合车辆实测安全限值调整。
+ros2:
+  cmd_vel_topic: /cmd_vel # controller=ros2 时发布速度指令的绝对 ROS 话题。
+feedback:
+  enabled: false # 是否启用 ROS2 车辆状态反馈；启用需配置 ROS topic 和 wheel_speed_unit。
+  topic: /vehicle_status # ROS2 底盘反馈绝对话题。
+  wheel_speed_unit: m/s # m/s / km/h；须与反馈发布节点实际单位一致。
+  send_hz: 10 # 反馈发送/读取频率（Hz，最大 50）。
+  stale_timeout_ms: 300 # 反馈超过此年龄视为过期（毫秒）。
+serial:
+  port: /dev/ttyUSB0 # controller=serial 时设备路径；建议使用稳定的 /dev/serial/by-id/...。
+  baud_rate: 115200 # 串口波特率，须与控制器固件一致。
+  read_timeout_s: 0.02 # 串口读取超时（秒）。
+  write_timeout_s: 0.02 # 串口写入超时（秒）。
+  template_hex: "CD 0A 01 00 00 00 00 00 00 00 00 00 00" # 13 字节十六进制命令模板；按设备协议修改。
+cameras:
+  - name: front # 视角名只能是 front / back / left / right，且各 camera 名称唯一。
+    source: synthetic # synthetic=合成视频；Linux 可用 /dev/video0 或稳定设备路径；Windows 可用非负设备索引如 0。
+    width: 640 # 图像宽度，必须为偶数。
+    height: 480 # 图像高度，必须为偶数。
+    fps: 30 # 采集帧率（最大 240）。
+    encoding: null # null=默认编码；或设置下方 VP8 目标码率预算，同时配置 encoder_workers。
+    # encoding:
+    #   target_bitrate_bps: 500000 # 目标码率（bps），不是含网络开销的硬上限。
+    #   min_bitrate_bps: 250000 # 最小目标码率；范围需满足 10000 <= min <= target <= max <= 50000000。
+    #   max_bitrate_bps: 1500000 # 最大目标码率。
+    #   max_threads: null # null=库默认；或 1..16。
+    capture_backend: opencv # opencv / pyav；pyav 用于需要显式像素格式控制的相机。
+    capture_pixel_format: bgr24 # bgr24 / yuv420p；yuv420p 仅支持 physical PyAV camera。
+# 可添加 back/left/right camera 项；fallback 可将未配置 source 的视角复用到指定已配置相机。
+camera_fallback_source: null # null=关闭；或 front / back / left / right（该相机必须存在且 source 非 null）。

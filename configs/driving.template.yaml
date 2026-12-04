@@ -1,0 +1,58 @@
+# 通用驾驶端配置模板：复制后按本机 / 局域网 / 公网、USB 设备和显示器修改。
+environment: development # development / production；production 要求 signaling_url 使用 wss://。
+session: 1234 # 控制会话编号，0..65535；须与服务端 operator 身份 sessions 授权一致。
+room: "1234" # 信令/视频房间；须与服务端 operator 身份 rooms 授权一致。
+logging:
+  level: INFO # DEBUG / INFO / WARNING / ERROR
+  directory: null # null=stderr；或填写可写日志目录。
+credentials:
+  token_env: RD_OPERATOR_TOKEN # 驾驶身份令牌环境变量名；不要把令牌写在 YAML。
+network:
+  signaling_url: wss://localhost:8765 # 本机/LAN/公网服务端 URL；production 必须 wss://，端口须匹配服务端。
+  signaling_ca_file: tls/ca.pem # 信令 TLS 信任证书；公有 CA 系统信任时可为 null；自签名需指向服务端证书/CA。
+  signaling_ping_interval_s: 20 # WebSocket 心跳发送间隔（秒）。
+  signaling_ping_timeout_s: 20 # 等待 WebSocket 心跳响应时限（秒）。
+  signaling_send_timeout_s: 3 # 信令发送超时（秒）。
+  signaling_close_timeout_s: 3 # 信令连接关闭超时（秒）。
+  signaling_max_message_bytes: 65536 # 最大信令消息字节数（上限 1048576）。
+  quic_host: localhost # QUIC 中继可达地址：本机、内网或公网 IP/域名；不能填 0.0.0.0。
+  quic_port: 4433 # 服务端 QUIC 中继 UDP 端口。
+  quic_server_name: localhost # TLS 证书校验名称；必须匹配证书 SAN，通常为服务域名或 IP。
+  quic_ca_file: tls/ca.pem # QUIC 信任证书；应信任同一服务端证书/CA。
+  idle_timeout_s: 10 # QUIC 连接空闲超时（秒）。
+  reconnect_delay_s: 1 # 连接失败后的重试间隔（秒）。
+  register_timeout_s: 5 # QUIC 认证注册等待时限（秒，最大 60）。
+  ice_servers: [] # WebRTC ICE 服务器；空数组=不配置 STUN/TURN，优先尝试直连。
+  # 跨 NAT 可添加 STUN/TURN；TURN 要提供用户名和密码环境变量，不能把凭据写到 urls：
+  # ice_servers:
+  #   - urls: ["stun:stun.example.com:3478"]
+  #   - urls: ["turn:turn.example.com:3478?transport=udp", "turns:turn.example.com:5349"]
+  #     username_env: RD_TURN_USERNAME
+  #     credential_env: RD_TURN_PASSWORD
+control:
+  send_hz: 50 # 控制指令发送频率（Hz）。
+  input_timeout_ms: 200 # 输入持续无更新多久后视为失效（毫秒）；须大于一个发送周期且小于 command_timeout_ms。
+  command_timeout_ms: 300 # 控制指令最大有效年龄（毫秒）。
+  max_clock_skew_ms: 50 # 允许的控制时钟偏差（毫秒）；须小于 command_timeout_ms。
+usb:
+  vendor_id: 12068 # USB 驾驶控制器 VID（十进制）；按实际设备修改，可用 lsusb / Windows 设备信息查询。
+  product_id: 9 # USB 驾驶控制器 PID（十进制）；按实际设备修改。
+ui:
+  theme: modern_glass # modern_glass / dark_tech
+  width: 1200 # 初始窗口宽度（像素）。
+  height: 750 # 初始窗口高度（像素）。
+  frame_interval_ms: 16 # 界面刷新周期（毫秒），约 60 FPS 时为 16。
+  stats_interval_ms: 1000 # 状态/统计刷新周期（毫秒）。
+  debug: false # 是否显示开发调试信息。
+video:
+  primary_view: front # 默认主视角：front / back / left / right。
+  stale_frame_ms: 500 # 画面超过此年龄视为过期（毫秒）。
+  recovery_ms: 500 # 画面恢复后重新认可前需稳定的时长（毫秒）。
+  max_capture_age_ms: 300 # 车辆端采集帧允许的最大年龄（毫秒）。
+low_latency_vp8: false # 是否启用低延迟 VP8 解码路径；启用前需按目标硬件验证。
+video_decode_mode: stock # stock / latest / bounded；stock=默认队列，latest=优先最新帧，bounded=有界等待队列。
+video_decode_queue_frames: 4 # bounded 模式的队列帧数（1..128）。
+video_decode_max_wait_ms: 120 # bounded 模式最多等待解码的时长（1..5000 毫秒）。
+feedback:
+  request_hz: 10 # 请求车辆状态反馈的频率（Hz，最大 50）。
+  max_age_ms: 300 # 接受状态反馈的最大年龄（毫秒）。
