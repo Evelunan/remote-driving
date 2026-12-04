@@ -1,9 +1,10 @@
-# 公网源码测试配置：直接在服务器上的源码目录运行 rd-server。
-# 正式部署前请迁移到独立发布目录，并更换为正式域名证书和真实授权范围。
+# 公网配置：服务端、车辆端、驾驶端通过 8.153.81.13 互联。
+# 先运行 scripts/generate_server_certificate.py；生成的自签名证书需手动发放给客户端。
 environment: production
 services: [signaling, relay]
 logging:
   level: INFO
+  directory: ../logs/server-public
 signaling:
   host: 0.0.0.0
   port: 8765
@@ -14,14 +15,14 @@ signaling:
   send_timeout_s: 3
   close_timeout_s: 3
   tls:
-    cert: tls/server.pem
-    key: tls/server.key
+    cert: tls/server-public.pem
+    key: tls/server-public.key
 relay:
   host: 0.0.0.0
   port: 4433
   tls:
-    cert: tls/server.pem
-    key: tls/server.key
+    cert: tls/server-public.pem
+    key: tls/server-public.key
   idle_timeout_s: 10
   register_timeout_s: 5
   max_control_age_ms: 300

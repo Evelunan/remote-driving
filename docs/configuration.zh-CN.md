@@ -37,7 +37,7 @@ rd-server --config /path/server.yaml --services signaling --set signaling.port=8
 
 - [server.template.yaml](../configs/server.template.yaml)、[vehicle.template.yaml](../configs/vehicle.template.yaml)、[driving.template.yaml](../configs/driving.template.yaml)：三端完整配置模板，包含所有配置字段及用途注释；按本机、局域网或公网环境复制并修改。模板中的令牌仅写环境变量名，不能填写令牌值。
 - [server.yaml](../configs/server.yaml)：认证双模块示例；用 `--services relay` 或 `--services signaling` 可分别部署。
-- [server.public.yaml](../configs/server.public.yaml)：公网源码测试示例，监听所有网卡；开放公网前需准备匹配服务端地址的 TLS 证书并配置防火墙。
+- [server.public.yaml](../configs/server.public.yaml)、[vehicle.public.yaml](../configs/vehicle.public.yaml)、[driving.public.yaml](../configs/driving.public.yaml)：以 `8.153.81.13` 为服务端地址的一组三端公网配置。运行 `uv run --package rd-server python scripts/generate_server_certificate.py --host 8.153.81.13 --name server-public` 生成包含该 IP SAN 的自签名证书；将 `server-public.pem` 手动发放到两台客户端，私钥只放服务端。开放公网前还需配置令牌，并在云安全组及系统防火墙放行 `8765/TCP` 和 `4433/UDP`。
 - [server.local.yaml](../configs/server.local.yaml)：显式旧协议、本机 signaling；仅供旧协议回归；新版媒体客户端不降级到匿名信令。
 - [server.signaling.yaml](../configs/server.signaling.yaml)：认证 WSS 示例，需部署方提供证书和三个令牌环境变量。相对 TLS 路径在 `configs/tls/` 下解析。
 

@@ -1,0 +1,67 @@
+# 公网车辆端配置：从 vehicle.lan.yaml 复制，服务端改为 8.153.81.13。
+# 车辆端仍使用现场 ROS2 底盘和四路物理摄像头；相机路径按现场 USB 拓扑保持不变。
+environment: production
+logging:
+  level: INFO
+  directory: ../logs/vehicle-public
+session: 1234
+room: "1234"
+components: [control,media]
+controller: ros2
+ros2:
+  cmd_vel_topic: /cmd_vel_remote
+feedback:
+  enabled: true
+  topic: /vehicle_status
+  wheel_speed_unit: m/s
+  send_hz: 10
+  stale_timeout_ms: 300
+camera_fallback_source: null
+encoder_workers: null
+credentials:
+  token_env: RD_VEHICLE_TOKEN
+network:
+  signaling_url: wss://8.153.81.13:8765
+  signaling_ca_file: tls/server-public.pem
+  quic_host: 8.153.81.13
+  quic_port: 4433
+  quic_server_name: 8.153.81.13
+  quic_ca_file: tls/server-public.pem
+  ice_servers: []
+control:
+  send_hz: 50
+  input_timeout_ms: 200
+  command_timeout_ms: 300
+  max_clock_skew_ms: 50
+motion:
+  max_linear_mps: 5.0
+  max_angular_radps: 2.0
+cameras:
+  - name: front
+    source: "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.1:1.0-video-index0"
+    width: 640
+    height: 480
+    fps: 30
+    capture_backend: pyav
+  - name: back
+    source: "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:1.1:1.0-video-index0"
+    width: 640
+    height: 480
+    fps: 30
+    capture_backend: pyav
+  - name: left
+    source: "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.2:1.0-video-index0"
+    width: 640
+    height: 480
+    fps: 30
+    capture_backend: pyav
+  - name: right
+    source: "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.3:1.0-video-index0"
+    width: 640
+    height: 480
+    fps: 30
+    capture_backend: pyav
+video:
+  primary_view: front
+  stale_frame_ms: 500
+  recovery_ms: 500
