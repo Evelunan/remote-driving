@@ -1,235 +1,163 @@
-# 车辆端接入 Car_jetson 的远程接管改造计划
+# 驾驶端主动接管：my-driving 车辆端接入 Car_jetson 总体方案
 
-记录日期：2026-12-04。状态：设计草案，尚未实施。
+记录日期：2026-12-04。状态：一期实施基线，尚未实施。
 
-本文依据 2026-12-04 对以下两个**当前工作树**及现场 ROS 图的只读检查整理：
+本文依据 2026-12-04 对以下当前工作树、远端 `main` 和相关测试的检查整理：
 
-- `/home/akun/workspace/my-driving`
-- `/home/akun/workspace/Car_jetson`
+- `my-driving`：本地与远端 `main` 均为 `280d1c3`，并纳入当前未提交配置差异；
+- `Car_jetson`：本地与远端 `main` 均为 `e517c24`，并纳入当前导航、感知和
+  `ProcessManager` 的未提交开发内容；
+- 旧版 `vehicle-car-jetson-integration-plan.zh-CN.md`。
 
-本文是本轮接入工作的唯一设计基线。以下旧文档记录的是早期过渡设想，已经过时，
-其架构结论、实施状态和文件清单不作为本文依据：
+本文替代旧版同名方案，成为本轮接入工作的设计基线。旧版中“车辆检测异常后主动向
+远程平台请求接管”的主流程移到二期；一期只实现：
 
-- `remote-driving-exclusive-transition-plan.zh-CN.md`
-- `remote-driving-profiled-converter-plan.zh-CN.md`
-- `vehicle-command-arbitration-plan.zh-CN.md`
+> 驾驶员在 `my-driving` 驾驶端选择车辆并点击开始控制，由驾驶端发起一次接管事务；
+> `Car_jetson` 在本机安全释放原控制链、建立远程执行链并明确返回就绪后，平台才允许
+> 新代次驾驶指令到达车辆。
 
-本次只新增计划文档，没有修改 `Car_jetson`、ROS2 安装产物、systemd 服务或实车运行
-状态，也没有向车辆发布测试运动指令。
+本文只修改设计文档，不启动 ROS2、底盘、导航或远控程序，不向车辆发布运动指令。
 
-## 1. 改造结论
+## 1. 结论
 
-后续 `rd-vehicle` 要正式接入 `Car_jetson`，不能继续依赖操作者按照车辆端 README
-手工拼装以下临时链路：
+一期采用“常驻远控代理 + 本地互斥执行组 + 服务端接管事务”，不使用当前的自动配对即
+开放控制路由，也不让 `status_reporter` 代表驾驶员触发远控。
+
+```mermaid
+flowchart LR
+    D[驾驶端<br/>点击开始控制] -->|可靠接管请求| S[my-driving relay<br/>接管事务与鉴权]
+    S -->|takeover_requested| A[rd-vehicle control<br/>常驻远控代理]
+    A -->|BeginRemoteControl| P[Car_jetson<br/>ProcessManager]
+    P -->|停车并释放| N[Navigation2 控制组]
+    P -->|启动并检查| R[remote_control 执行组]
+    R --> C[cmdvel_2_ecu<br/>remote_exclusive]
+    C --> E[/ecu/]
+    E --> H[chassis_driver]
+    P -->|REMOTE_READY| A
+    A -->|车辆就绪| S
+    S -->|此时才创建 epoch| D
+    D -.新代次控制数据.-> S
+    S -.已授权数据.-> A
+    A -. /cmd_vel_remote .-> C
+```
+
+核心约束如下：
+
+1. `rd-vehicle control` 常驻在线，但没有本地接管授权时不能获得可执行控制路由；
+2. 服务端只有在 `Car_jetson` 报告本次接管 `REMOTE_READY` 后才创建控制 epoch；
+3. 导航与远控仍采用进程级互斥，任意时刻最多一个进程持有 `/ecu`；
+4. 新 epoch 的第一条可执行输入必须回中，当前 direct-control 路径需要为此改造；
+5. 断线、超时、进程退出或本地租约过期会撤销路由并进入安全停止回收；
+6. 一期结束远控后不自动恢复旧导航任务；
+7. 车辆自动发起远控请求不进入一期代码路径，只在协议中预留发起方字段。
+
+## 2. 为什么要改变旧方案
+
+### 2.1 当前控制路由过早创建
+
+`my-driving` 当前 `Registry._refresh_route()` 在驾驶端和车辆端完成注册后立即创建
+`ControlRoute` 和 epoch。驾驶端“开始控制”按钮只在本地把 `control_requested` 置为真，
+不会向服务端申请车辆本地接管，也不知道 `Car_jetson` 是否已经释放导航控制链。
+
+因此现状只能用于已经由人工提前拼好以下链路的场景：
 
 ```text
-手工启动 chassis_driver
-手工启动 cmdvel_2_ecu
-手工启动 rd-vehicle
+rd-vehicle → /cmd_vel_remote → cmdvel_2_ecu → /ecu → chassis_driver
 ```
 
-第一阶段采用与 `Car_jetson` 当前进程所有权结构一致的**互斥接管**，不在本阶段实现
-导航、远程驾驶和充电对接同时在线的通用仲裁器：
+它不能证明驾驶端点击开始时，车辆已经具备安全、唯一的远控执行通路。
 
-```text
-常驻基础层：car-sensors.service
-  └─ chassis_driver、/vehicle_status、基础传感器及健康监视器
+### 2.2 整个车辆控制组件不能按需才启动
 
-受管导航层：ProcessManager 启动的 navigation2 进程组
-  └─ command_mux + cmdvel_2_ecu(managed) + Nav2/对接控制
+如果 `rd-vehicle control` 也只在 `remote_control` 进程组中按需启动，那么车辆离线时没有
+已认证的控制面连接可以接收驾驶端请求，驾驶端无法唤起 `Car_jetson`。因此一期必须把
+车辆端拆成两个生命周期：
 
-受管远程层：ProcessManager 启动的 remote_control 进程组
-  └─ rd-vehicle control + cmdvel_2_ecu(remote_exclusive)
-```
+- 常驻远控代理：认证注册、接管控制面、车况反馈和 `/cmd_vel_remote` 发布器；
+- 临时远控执行组：`cmdvel_2_ecu(control_context=remote_exclusive)` 及其本地健康边界。
 
-任意时刻只允许一个控制进程组持有 `/ecu` 出口。导航转远程必须经过停车、退出、
-唯一发布者检查、重新启动和新输入代次确认，不能把远程服务的 HTTP 200 响应解释为
-车辆已经完成接管。
+常驻发布器使用 volatile QoS，本地执行组启动后不会收到历史 `Twist`；服务端尚未创建
+epoch 时代理也收不到控制 Datagram。两层约束同时存在，不能只依赖“当时没有订阅者”。
 
-`cmdvel_2_ecu` 不再通过不断增加 `require_xxx` 命令行开关适配远程模式。它应提供一个
-启动后不可变的控制上下文，由集中策略明确区分公共门控和导航专属门控：
+### 2.3 当前 direct-control 首包没有强制回中
 
-```text
-managed          # 当前 Navigation2/充电对接进程组
-remote_exclusive # 远程驾驶独占进程组
-```
+`ControlSupervisor.begin_session()` 会进入 `WAITING_NEUTRAL`，但当前认证直连路径调用的
+`begin_route()` 进入的是 `READY`。驾驶端也只在故障恢复时设置 `_needs_recovery_neutral`。
+因此“每次接管新 epoch 必须先回中”尚未真正实现，一期必须同时修改驾驶端和车辆端，
+不能只写在流程文档中。
 
-现有 `docking_mode` 是运行期速度标定和对接限值切换，继续由 `command_mux` 协调，不能
-用它代替控制上下文。
+### 2.4 车辆自动请求与一期目标冲突
 
-## 2. 当前实际结构
+`Car_jetson/status_reporter.py` 当前可能在任务 running 且长时间零速时：
 
-### 2.1 常驻基础传感器和底盘
+1. 向 `remote_driving_url` 发 HTTPS 请求；
+2. 收到 HTTP 200 后自行依次关闭导航、LIO 和定位进程。
 
-`Car_jetson` 当前规定 `car-sensors.service` 是生产基础设备的唯一生命周期所有者。
-它通过：
+这条路径没有本地接管 generation、没有 `/ecu` 所有权交接证明，也可能与驾驶端主动
+接管并发。一期必须默认禁用这条自动触发和自行关进程逻辑。二期如需恢复，只能调用
+同一套接管事务，不能另建一条旁路。
 
-```text
-real_ws/src/launch_real/systemd/car-sensors.service
-  → launch_real/sensors.launch.py
-```
+## 3. 当前可复用能力
 
-启动：
+### 3.1 my-driving
 
-- `chassis_driver`；
-- IMU、RoboSense、前后二维雷达、合并雷达和 GNSS；
-- 静态 TF；
-- 门锁及报警控制；
-- `sensor_health_monitor`。
+现有能力可以继续使用：
 
-旧的 `launch_real/run.launch.py` 已被改成硬失败入口，说明生产环境不允许业务程序再
-并行启动第二套底盘或传感器驱动。
+- QUIC TLS、角色/会话鉴权及可靠 RPC；
+- 控制 Datagram 的 epoch、序号、时间窗和 ACK 关联；
+- `ControlSupervisor` 的输入超时、执行串行化、失败锁存和停止请求；
+- 驾驶端开始/停止按钮及 `waiting_*`、`active` 状态显示；
+- `/vehicle_status` 在没有活动控制路由时仍可独立回传；
+- `rd-vehicle` control/media 子进程隔离与 systemd 部署；
+- ROS2 `/cmd_vel_remote` 发布器及底盘反馈订阅。
 
-`sensor_health_monitor` 发布 `/sensors_ready`。该状态同时检查 IMU、多线点云、前后
-二维雷达、合并雷达、车辆状态和多组 TF，因此它表示“完整导航输入健康”，不是
-“底盘可接受远程驾驶指令”。
+需要补充的是“接管事务”，不是重做整个控制协议和视频链路。
 
-### 2.2 导航和对接控制进程组
+### 3.2 Car_jetson
 
-`multi_map_navigation` 的 `ProcessManagerNode` 负责启动和关闭 Navigation2 进程组。
-当前 `nav2/launch/run.real_launch.py` 会创建：
+现有能力可以继续使用：
 
-- Nav2 生命周期节点；
-- 深度感知及坑洞检测；
-- `charging_dock/command_mux`；
-- 相对对接控制器；
-- 一个 `cmdvel_2_ecu`。
+- `car-sensors.service` 常驻持有 `chassis_driver` 和基础传感器；
+- `ProcessManager` 的进程组、generation、取消、健康检查和残留进程检测；
+- Navigation2 进程组中的 `command_mux + cmdvel_2_ecu`；
+- `command_mux/set_stop` 的停车锁存和旧命令清理；
+- `cmdvel_2_ecu` 的 `/run/lock/car-ecu-publisher.lock`；
+- `/vehicle_status` 新鲜度、自动驾驶使能、指令超时、数值校验和最终限幅；
+- 导航启动时对 `/sensors_ready`、定位和必需节点/进程的检查。
 
-`command_mux` 在同一进程组内选择导航和对接输入，并通过服务协调转换器的
-`docking_mode`。`cmdvel_2_ecu` 启动前取得 `/run/lock/car-ecu-publisher.lock`，用于阻止
-第二个转换器同时创建 `/ecu` 发布者。
-
-当前转换器内同时存在：
-
-1. 所有控制来源都需要的公共保护；
-2. 仅导航/对接受管进程需要的状态门控。
-
-这两类职责尚未形成集中策略。
-
-### 2.3 当前远程驾驶链路
-
-`my-driving` 已经完成以下能力：
-
-- `configs/vehicle.lan.yaml` 将 ROS 输出配置为 `/cmd_vel_remote`；
-- `RCLpyCmdVelController` 按配置创建发布器；
-- 认证控制路由使用会话 epoch 和序号拒绝旧包、乱序包；
-- `ControlSupervisor` 独立监控输入超时和设备调用；
-- 断线、路由替换、输入超时和关闭会请求零目标；
-- `/vehicle_status` 可通过同一车辆会话回传驾驶端。
-
-但当前远程控制仍是手工独立启动：车辆端 README 直接启动一个订阅
-`/cmd_vel_remote` 的 `cmdvel_2_ecu`。这条链路没有进入 `Car_jetson` 的 ProcessManager
-生命周期。
-
-### 2.4 已确认的现场故障
-
-2026-12-03/04 现场 ROS 图只有：
-
-```text
-/chassis_driver
-/cmd_vel_publisher
-/cmdvel_to_ecu
-```
-
-端点关系正常：
-
-```text
-/cmd_vel_remote：1 个发布者、1 个订阅者
-/ecu：1 个发布者、1 个订阅者
-/vehicle_status：1 个发布者、2 个订阅者
-```
-
-但 `/sensors_ready` 是：
-
-```text
-Publisher count: 0
-Subscription count: 1  # cmdvel_to_ecu
-```
-
-转换器在 0.75 秒内收不到该心跳后锁存安全停车，因此持续输出：
-
-```yaml
-motor: 0.0
-steer: 0.0
-brake: true
-shift: 2
-```
-
-这不是远程消息丢失，而是手工远程启动方式复用了导航专属门控，却没有启动该门控的
-生产所有者。
-
-### 2.5 当前远程请求流程的缺口
-
-`multi_map_navigation/status_reporter.py` 当前在车辆长时间零速且任务仍为 running 时：
-
-1. 向 `remote_driving_url` 发送 HTTPS 请求；
-2. 收到 HTTP 200 后，逐个关闭 `navigation2`、`liosam`、`nav2_init_pose` 和
-   `re_localization`。
-
-当前流程没有：
-
-- 原子化的接管事务和代次；
-- 导航停车请求与实测停稳确认；
-- 导航转换器退出及 `/ecu` 发布者消失确认；
-- 远程控制进程组启动；
-- 远程链路 ready/active 状态；
-- 接管失败后的统一 `SAFE_STOP` 状态；
-- 远程退出后的受控回收；
-- 是否允许恢复导航的明确规则。
-
-HTTP 200 只能表示远程平台接受了请求，不能表示本地控制链已经切换。
-
-## 3. 改造目标与边界
-
-### 3.1 本阶段必须完成
-
-1. `rd-vehicle` 的控制组件成为 `Car_jetson` 可管理的正式进程，而不是现场手工命令。
-2. ProcessManager 增加 `remote_control` 进程类型及独立代次。
-3. 导航和远程转换器互斥，任意时刻最多一个 `/ecu` 发布者。
-4. 使用单个控制上下文选择整组安全策略，不再逐项增加远程绕过开关。
-5. 导航专属门控不再误伤 `remote_exclusive`。
-6. 公共底盘保护在两个上下文中都不可关闭。
-7. 导航转远程前确认新鲜、持续的实测静止。
-8. 远程控制启用后必须使用新的控制代次，并先接受中立输入，不能重放接管前目标。
-9. 远程断线、输入超时、进程退出或底盘反馈失效时进入可观测的安全停止状态。
-10. 更新车辆端启动说明，使手工启动降级为调试入口，生产入口只指向
-    `Car_jetson` 的受管流程。
-
-### 3.2 本阶段不包含
-
-- 导航、远程和对接同时在线并动态争夺控制权；
-- 正式本地手柄输入；
-- 修改底盘 CAN 协议或 `/ecu` 消息；
-- 凭软件零速声明车辆已经物理停车；
-- 未经厂商和实车验证的硬件 watchdog、实体急停或停车距离承诺；
-- 远程结束后自动恢复旧导航任务。
+需要补充的是远控上下文、远控进程组和一个覆盖完整交接过程的本地事务。
 
 ## 4. 目标运行结构
 
-### 4.1 常驻进程
+### 4.1 常驻基础层
 
 ```text
 car-sensors.service
   ├─ chassis_driver
+  ├─ /vehicle_status
   ├─ sensor_health_monitor
-  └─ 其他基础传感器及设备节点
+  └─ 基础传感器和设备节点
 ```
 
-`chassis_driver` 在导航和远程切换期间保持常驻，避免重复占用 CAN/UDP 设备。
+该层在导航和远控切换期间不重启，避免重复占用 CAN、UDP 或串口设备。
 
-媒体组件是否常驻可独立决定。车辆端现有进程隔离已经支持只运行 `media` 或
-`control`，第一版建议：
+### 4.2 常驻远控代理
+
+生产环境独立监督：
 
 ```text
-rd-vehicle media：可常驻
-rd-vehicle control：只属于 remote_control 进程组
+rd-vehicle --components control
+  ├─ 已认证 QUIC 控制面
+  ├─ /vehicle_status 反馈源
+  ├─ Car_jetson 接管服务客户端和本地租约心跳
+  └─ /cmd_vel_remote 发布器（无授权路由时不发布运动目标）
 ```
 
-这样远程控制组件每次接管都会重新建立本地执行器、控制路由和 watchdog，不会把未被
-消费期间的运动目标直接交给刚启动的转换器。若后续要求控制连接热备，再单独设计本地
-输出授权接口，不能仅依靠“当时没有订阅者”。
+媒体组件继续独立运行，可以常驻，也可以按观看需求打开摄像头；它不承担本地接管授权。
+一期控制可用性不以媒体进程存活代替，但驾驶端原有视频安全策略继续约束是否允许实际
+操作。
 
-### 4.2 导航进程组
+### 4.3 导航执行组
 
 ```text
 Nav2/对接控制
@@ -237,425 +165,442 @@ Nav2/对接控制
   → /cmd_vel_selected
   → cmdvel_2_ecu(control_context=managed)
   → /ecu
-  → chassis_driver
 ```
 
-保持当前 `command_mux` 和 `docking_mode` 运行期切换方式。
+`command_mux` 的 `docking_mode` 仍是导航组内部运行期切换，不等同于控制上下文。
 
-### 4.3 远程进程组
+### 4.4 远控执行组
 
 ```text
-rd-vehicle --components control
-  → /cmd_vel_remote
-  → cmdvel_2_ecu(control_context=remote_exclusive)
-  → /ecu
-  → chassis_driver
+remote_control.launch.py
+  └─ cmdvel_2_ecu(
+       control_context=remote_exclusive,
+       cmd_vel_topic=/cmd_vel_remote)
+       → /ecu
 ```
 
-远程进程组应由一个 launch 或等价的进程组入口统一启动和清理。任一必需子进程异常
-退出，整个远程进程组都应进入失败清理，不能留下孤立转换器继续持有 `/ecu`。
+`remote_control` 是 `ProcessManager` 正式管理的进程类型。转换器退出、锁获取失败或健康
+检查失败时，整个远控 generation 失效。常驻 `rd-vehicle control` 不放入该进程组，否则
+它在接管前无法接收请求。
 
-## 5. 安全门控的集中策略
+## 5. 控制面协议
 
-### 5.1 公共门控
+一期把注册、接管和行驶明确分开：
 
-以下保护对 `managed` 和 `remote_exclusive` 都必须启用，配置不得关闭：
+| 层级 | 含义 | 是否允许运动指令 |
+| --- | --- | --- |
+| registered | 驾驶端/车辆端已认证在线，可交换车况 | 否 |
+| takeover pending | 驾驶端已申请，本地正在切换 | 否 |
+| remote ready | 本地远控链和公共门控已检查 | 否，尚无 epoch |
+| route issued | 服务端为本次事务创建新 epoch | 只允许新鲜回中输入解锁 |
+| active | 回中已执行，后续新鲜控制得到 ACK | 是 |
+| releasing/safe stop | 路由已撤销，正在停车或清理 | 否 |
 
-| 门控 | 要求 |
+### 5.1 协议修订
+
+注册修订从 `direct-control/5` 升级到新的配套版本；Datagram v2 固定格式可以保持不变。
+可靠控制面增加以下语义，最终命名以实现为准：
+
+- 驾驶端 RPC：`request_takeover({request_id})`；
+- 驾驶端 RPC：`cancel_takeover({request_id})`；
+- 双端 RPC：`stop_control({request_id, epoch})`；
+- 服务端到车辆事件：`takeover_requested`、`takeover_cancelled`；
+- 车辆到服务端 RPC：`report_takeover_state`；
+- 服务端到驾驶端事件：`takeover_state`；
+- `control_route` 增加 `request_id`，并继续使用单调 `revision` 和新 epoch。
+
+`request_id` 由驾驶端生成 UUID，用作重试幂等键；服务端把它绑定到已认证连接、session
+和驾驶员 principal。车辆只能报告自己 session 的状态，驾驶端不能自行宣称车辆 ready。
+
+### 5.2 服务端事务规则
+
+每个 session 最多存在一个 pending takeover 或 active route：
+
+1. 两端注册只建立状态通道，`control_route.epoch=null`；
+2. 驾驶端发起请求，服务端验证车辆在线、无其他事务、凭据有效；
+3. 服务端记录有界超时的事务并通知车辆；
+4. 车辆报告 `REMOTE_READY(request_id, local_generation)` 前不创建路由；
+5. ready 与当前 pending 精确匹配后才创建 epoch 并通知双方；
+6. 驾驶端取消、任一端断开、凭据过期或事务超时都先撤销路由，再通知车辆释放本地控制；
+7. 晚到 ready、旧 request、旧 generation、旧 epoch 和重复 stop 都必须幂等拒绝；
+8. `stop_control` 后不再像当前实现那样自动为仍在线的双方创建下一条 route；再次控制必须
+   重新发起接管事务。
+
+服务端重启不恢复内存中的活动路由；两端断线后依靠车辆本地租约超时进入安全停止。
+
+### 5.3 新代次回中
+
+每次 route issued 后：
+
+1. 驾驶端丢弃 route 创建前采集的输入，并显示“请回中”；
+2. 驾驶端只发送 route 后采集的油门=0、转向=0样本；制动可为有效值；
+3. 车辆端 `ControlSupervisor.begin_route()` 必须进入 `WAITING_NEUTRAL`；
+4. 非中立首包可被记录但不能调用控制器；
+5. 中立输入执行成功后才进入 `ACTIVE`；
+6. 后续恢复也必须使用新 request、新 epoch 和新回中，不复用旧目标。
+
+回中要在驾驶端和车辆端同时约束，服务端仅做路由和代次隔离。
+
+## 6. Car_jetson 本地接管事务
+
+### 6.1 ROS 接口
+
+在 `multi_map_navigation_msgs` 中增加带 request/generation 的接口，不使用无代次普通 Bool：
+
+- `BeginRemoteControl.srv`：快速返回 accepted、local_generation、state、reason；
+- `EndRemoteControl.srv`：按 request_id 和 generation 撤销；
+- `RemoteControlLease.msg`：远控代理按固定周期续租；
+- `RemoteControlState.msg`：可靠、transient-local 发布状态、阶段和失败原因；
+- `GetRemoteControlState.srv`：代理重连后读取当前快照。
+
+`BeginRemoteControl` 只负责受理并启动后台事务，不能在 ROS 服务回调中阻塞几十秒。
+代理拿到 generation 后立即开始续租。`ProcessManager` 使用接收时的单调时钟检查租约，
+不信任消息自带墙钟。
+
+### 6.2 本地状态机
+
+```text
+AUTONOMY_OR_IDLE
+  → REMOTE_REQUESTED
+  → STOPPING_NAVIGATION
+  → WAITING_MEASURED_STOP
+  → RELEASING_ECU_OWNER
+  → STARTING_REMOTE
+  → REMOTE_READY
+  → REMOTE_ACTIVE
+  → RELEASING_REMOTE
+  → IDLE
+
+任一步失败或租约失效 → SAFE_STOP
+```
+
+同一把全局模式锁必须覆盖：导航启动、地图切换、对接切换、远控接管和远控释放。
+现有逐进程 lifecycle lock 不足以表达跨进程组的控制权事务。
+
+### 6.3 驾驶端发起后的本地步骤
+
+1. 校验 request_id、当前模式、租约源和无并发事务；分配 local_generation；
+2. 阻止新的导航启动、地图切换和对接控制事务；
+3. 若 Navigation2 控制组存在，调用 `/command_mux/set_stop` 锁存零目标并清除旧命令；
+4. 使用新鲜 `/vehicle_status` 连续确认实测静止；只看已发布零 `Twist` 不算停稳；
+5. 关闭 `navigation2` 进程组，确认父进程和必需子进程退出；
+6. 确认旧 `/cmdvel_to_ecu` 消失、`/ecu` 发布者为 0、进程锁已释放；
+7. 启动 `remote_control` generation；
+8. 验证转换器上下文、话题、进程、节点、服务、发布者数量和公共底盘门控；
+9. 确认远控代理租约仍新鲜，发布 `REMOTE_READY`；
+10. 代理把 ready 上报服务端；服务端随后才创建控制 epoch；
+11. 第一条新鲜回中输入执行后，由代理报告 `REMOTE_ACTIVE`。
+
+关闭 LIO、重定位等不拥有 `/ecu` 的进程属于资源策略，不应替代步骤 5～6 的控制权证明。
+一期可在远控期间停止这些进程以降低资源占用，但它们的退出条件和失败级别必须单独配置。
+
+### 6.4 远控释放
+
+正常停止顺序为：
+
+1. 服务端先使 route/epoch 失效并丢弃待发 Datagram；
+2. 车辆端 `ControlSupervisor` 请求零目标/制动；
+3. 远控代理调用 `EndRemoteControl`；
+4. `ProcessManager` 在转换器仍存活时请求其停止，并等待新鲜车况连续静止；
+5. 关闭 `remote_control` 进程组；
+6. 确认 `/ecu` 发布者归零并结束本地 generation；
+7. 保持 `IDLE` 或 `SAFE_STOP`，不自动恢复旧导航任务。
+
+若无法确认停车或进程组无法清理，状态保持 `SAFE_STOP` 并报告明确阶段，不得为了恢复
+导航而忽略失败。
+
+### 6.5 本地租约
+
+远控代理在 `REMOTE_REQUESTED` 至释放完成期间续租。以下任一情况使租约失效：
+
+- 车辆端 QUIC 连接断开或对应 takeover 被服务端撤销；
+- `rd-vehicle control` 退出、卡死或 ROS 执行器失效；
+- request_id/generation 不匹配；
+- 心跳超过配置超时；
+- 代理主动报告 failsafe。
+
+租约失效后 `ProcessManager` 不等待网络恢复，立即进入本地停止和回收流程。ROS graph 中
+的节点名和 request_id 用于防错与防迟到，不是身份认证；网络身份仍由 QUIC 证书、token
+和服务端绑定保证。
+
+## 7. cmdvel_2_ecu 控制上下文
+
+新增启动后不可变枚举参数：
+
+```text
+managed
+remote_exclusive
+```
+
+未知值启动失败。门控按集中策略分类，禁止继续增加现场用 `require_xxx` 绕过参数：
+
+| 类别 | 门控 |
 | --- | --- |
-| `/vehicle_status` | 持续新鲜，接收年龄不超过既定阈值 |
-| 自动驾驶使能 | `is_autodrive=true` |
-| 指令新鲜度 | `/cmd_vel` 输入持续更新，超时进入停止处理 |
-| 数值合法性 | NaN/Inf 不得生成运动输出 |
-| 最终限幅 | 速度、转角、挡位和低速补偿继续由同一转换核心处理 |
-| 输出唯一性 | 必须持有 `/ecu` 进程锁，发现重复发布者拒绝进入 ready |
-| 关闭行为 | 先请求安全停止，再释放发布器和进程锁 |
+| common | `/vehicle_status` 新鲜、`is_autodrive=true`、指令新鲜、有限数、最终限幅、`/ecu` 进程锁、关闭停止行为 |
+| managed | `/sensors_ready`、定位 ACTIVE/恢复条件；坑洞健康仍属于 Nav2/ProcessManager 策略 |
+| remote_exclusive | 本次进程由 `remote_control` generation 启动、输入话题固定为 `/cmd_vel_remote` |
 
-### 5.2 `managed` 专属门控
+实现要求：
 
-保持当前受管导航/对接进程组的行为：
+1. common 门控不能由 YAML 或命令行关闭；
+2. 上下文启动后不可切换；
+3. `docking_mode` 不改变上下文；
+4. 两个上下文复用同一转换、限幅、挡位和锁实现；
+5. 自动化测试保证每个 Gate 已归类，新增未分类 Gate 时测试失败；
+6. `remote_exclusive` 不依赖完整导航传感器、LIO 或坑洞状态，但不能绕过车况和自动驾驶
+   使能；
+7. `/ecu` 锁获取失败或发现第二个发布者时，远控组不得进入 ready。
 
-- `/sensors_ready`；
-- `/lio_sam/map_odom_status` 和定位恢复锁；
-- `require_pothole_ready` 启用时的坑洞感知心跳；
-- ProcessManager 对 LIO、生命周期节点、对接控制和传感器状态的运行期检查。
+当前远控手册通过 `require_localization:=false` 只能绕过定位，仍会因缺少
+`/sensors_ready` 被锁止；`control_context` 改造是解决该现场故障的正式方式。
 
-### 5.3 `remote_exclusive` 专属条件
+## 8. 必须先解决的安全契约
 
-远程独占不依赖以下导航状态：
+### 8.1 cur_speed 单位冲突
 
-- LIO 定位 `ACTIVE`；
-- 完整 `/sensors_ready`；
-- 坑洞深度相机和导航感知状态。
+当前两个仓库存在明确冲突：
 
-远程独占仍要求：
+- `Car_jetson/VehicleStatus.msg` 标注 `cur_speed` 为 km/h；
+- `cmdvel_2_ecu`、`command_mux` 和对接控制多处使用 `cur_speed / 3.6`；
+- `my-driving` 文档和车辆反馈实现按此前现场确认把 `cur_speed` 原值当作 m/s。
 
-- `rd-vehicle control` 是本次 `remote_control` 进程组启动的实例；
-- 认证路由使用新的 epoch；
-- 接管完成后先收到中立输入；
-- `/cmd_vel_remote` 只有预期的 `cmd_vel_publisher` 发布者；
-- 指令、底盘反馈及自动驾驶状态持续新鲜。
+该冲突会使驾驶端显示和“实测静止”阈值至少一侧错误。处理要求：
 
-ROS 节点名和发布者数量只能防止部署错误，不能作为密码学身份认证。远程身份认证继续
-由 `rd-vehicle` 的 TLS、会话注册和控制路由完成。
+1. 读取匹配车型底盘协议，并在架空或静态条件下对照 CAN 原值、ROS 值和独立测量；
+2. 选定唯一单位后修改消息注释、所有生产消费者、配置和测试，不能只改本方案；
+3. 在单位未闭环前可以完成无硬件开发，但不得进行真实运动验收；
+4. 接管事务使用统一换算后的 SI 值判断停车，阈值和持续时间均配置、记录并测试。
 
-### 5.4 防止以后继续增加 `require_xxx`
+### 8.2 制动与 watchdog
 
-转换器内部建立集中门控注册表，例如：
+当前转换器对新鲜零指令可设置 `brake=true`，但输入超时的 neutral release 会清除 brake。
+必须用匹配车型确认：
 
-```text
-Gate.VEHICLE_STATUS       → common
-Gate.AUTODRIVE            → common
-Gate.COMMAND_FRESHNESS    → common
-Gate.FINITE_INPUT         → common
-Gate.OUTPUT_LIMITS        → common
-Gate.LOCALIZATION         → managed
-Gate.SENSORS_READY        → managed
-Gate.POTHOLE_READY        → managed
-```
+- 零 `Twist`、`Ecu.brake`、`p_status`、挡位和实际制动之间的关系；
+- 转换器退出或 CAN 指令中断后底盘行为；
+- 硬件 watchdog、实体急停和人工接管的真实优先级；
+- 软件停止请求到实测静止的时间和距离。
 
-实现约束：
+在合同和现场验证完成前，文档只能写“已请求停止”或“底盘反馈确认静止”，不能声称
+“物理安全停车”。
 
-1. `control_context` 只允许已知枚举值，未知值启动失败；
-2. 每个 Gate 必须明确归入 `common` 或至少一个上下文；
-3. 自动化测试检查所有 Gate 均已分类；新增 Gate 未分类时测试失败；
-4. `common` 门控不能通过 YAML 或命令行移除；
-5. 上下文启动后不可动态修改；
-6. `docking_mode` 只改变转换参数，不改变上下文和门控归属；
-7. 旧 `require_localization` 等散落开关完成迁移后不得继续作为远程现场接口。
+## 9. 故障处理
 
-## 6. 导航转远程的接管事务
-
-### 6.1 状态机
-
-ProcessManager 至少维护以下状态：
-
-```text
-NAVIGATION_ACTIVE
-REMOTE_REQUESTED
-STOPPING_NAVIGATION
-WAITING_VEHICLE_STOP
-STARTING_REMOTE
-REMOTE_READY
-REMOTE_ACTIVE
-SAFE_STOP
-FAILED
-```
-
-每次接管分配新的本地 generation/request_id。旧请求、晚到回调和旧进程退出事件不能
-修改新一代状态。
-
-### 6.2 接管步骤
-
-1. `status_reporter` 检测到需要人工接管，只负责向远程平台发出请求。
-2. HTTP 成功后调用 ProcessManager 的单一“进入远程接管”服务，不再自行循环关闭多个
-   进程。
-3. ProcessManager 锁定新的导航启动和地图切换事务。
-4. 通过现有 `command_mux/set_stop` 请求停止，并清除导航/对接缓存指令。
-5. 使用新鲜 `/vehicle_status.cur_speed` 连续确认车辆静止；不能只检查 `p_status`，也不能
-   只依据已发布零 `Twist`。
-6. 关闭整个 `navigation2` 进程组，并按现有依赖顺序处理 LIO 和定位进程。
-7. 确认：
-   - 原导航 launch 及必需子进程已经退出；
-   - `/cmdvel_to_ecu` 不再存在；
-   - `/ecu` 发布者数量为 0；
-   - 没有未完成的旧关闭事务。
-8. 启动 `remote_control` 进程组。
-9. 等待并验证：
-   - 只有一个 `cmdvel_to_ecu`；
-   - `control_context=remote_exclusive`；
-   - `cmd_vel_topic=/cmd_vel_remote`；
-   - `/ecu` 为 1 个预期发布者、1 个底盘订阅者；
-   - `/cmd_vel_remote` 为 1 个预期发布者、1 个转换器订阅者；
-   - `/vehicle_status` 新鲜且 `is_autodrive=true`。
-10. 为远程控制建立新的网络路由 epoch，并要求第一条可执行输入为中立输入。
-11. 只有以上条件全部满足，才进入 `REMOTE_READY`；第一条新的有效运动指令执行后进入
-    `REMOTE_ACTIVE`。
-
-任何一步失败都进入 `SAFE_STOP` 或 `FAILED`，清理刚创建的远程进程组，不自动恢复旧
-导航任务。
-
-### 6.3 HTTP 与本地状态的语义
-
-必须区分：
-
-| 状态 | 含义 |
+| 故障 | 必须行为 |
 | --- | --- |
-| HTTP 请求已接受 | 平台愿意安排远程驾驶，不代表本地切换完成 |
-| 导航已停止 | 原控制进程组退出，不代表远程已就绪 |
-| `REMOTE_READY` | 本地远程链路和底盘前置条件满足，仍未证明车辆运动 |
-| `REMOTE_ACTIVE` | 新代次指令已执行，不代表实际速度与目标一致 |
-| 已请求停车 | 软件发送了零目标或制动请求 |
-| 实测静止 | 新鲜底盘速度连续满足阈值 |
-| 物理安全停车 | 需要硬件契约和现场验证，不能由上述单一软件状态推出 |
+| 接管请求时车辆代理离线 | 服务端拒绝，不改变本地模式 |
+| 本地停车超时 | 不启动远控，保持 SAFE_STOP |
+| 导航转换器未退出或 `/ecu` 仍有发布者 | 不启动远控，报告 ownership_not_released |
+| 远控转换器启动/锁失败 | 清理新 generation，不创建 epoch |
+| ready 晚到或 request 已取消 | 服务端忽略，车辆收到取消并回收本地组 |
+| 首包未回中 | 车辆不执行，驾驶端持续显示等待回中 |
+| 输入/ACK 超时 | 撤销 route，代理请求停止，本地回收 |
+| QUIC 或车辆代理退出 | 本地租约超时独立停止，不等待服务端 |
+| `/vehicle_status` 过期或 `is_autodrive=false` | 立即禁止输出并进入停止/人工接管状态 |
+| 第二个 `/ecu` 发布者 | 远控不 ready；运行期发现则 SAFE_STOP |
+| ProcessManager 重启 | 检查残留进程和 `/ecu`，默认 SAFE_STOP，不恢复旧事务 |
 
-## 7. 远程失效和退出
+所有状态都携带 request_id、local_generation、阶段和机器可读 reason。日志不得记录 token、
+原始凭据或不受限控制载荷。
 
-### 7.1 失效条件
+## 10. 实施范围
 
-任一条件触发停止和远程进程组回收：
+### 10.1 Car_jetson
 
-- 认证控制路由断开或 epoch 被替换；
-- 指令超过车辆端 `command_timeout_ms`；
-- `/cmd_vel_remote` 超过转换器 `input_timeout_sec`；
-- `/vehicle_status` 过期或时间异常；
-- `is_autodrive=false`；
-- `rd-vehicle control`、转换器或 launch 父进程退出；
-- 出现第二个 `/ecu` 发布者或第二个预期外远程发布者；
-- 设备调用阻塞或执行失败；
-- ProcessManager 自身准备关闭。
-
-### 7.2 停止顺序
-
-1. `rd-vehicle` 的 `ControlSupervisor` 锁存失败并请求零目标；
-2. ProcessManager 标记本次远程 generation 失效，拒绝后续旧回调；
-3. 请求远程转换器停止输出并等待底盘新鲜反馈；
-4. 回收整个远程进程组；
-5. 确认 `/ecu` 发布者归零；
-6. 保持 `SAFE_STOP`，等待人工处理或新的明确任务。
-
-当前转换器在输入超时后会发送一次中性释放帧并停止占用底盘，而车辆端断线会先请求
-一次零速制动。两者叠加后的真实 JD03 制动保持行为尚未完成实车契约确认，实施阶段
-必须单独记录，不能在计划中假定车辆会持续驻车。
-
-### 7.3 返回导航
-
-第一版不自动恢复旧任务。恢复导航必须是新的显式事务：
-
-1. 撤销远程控制路由；
-2. 确认新的中立输入或远程进程已经失效；
-3. 确认车辆持续实测静止；
-4. 关闭远程进程组并确认 `/ecu` 发布者归零；
-5. 按现有流程重新启动定位、LIO 和 Navigation2；
-6. 使用新的导航 generation 和任务，不恢复旧缓存目标。
-
-## 8. 计划修改范围
-
-以下是按当前工作树推导的预计范围。实施前必须重新执行 `git status --short`，不能覆盖
-`Car_jetson` 中现有的大量未提交开发内容。
-
-### 8.1 `/home/akun/workspace/Car_jetson/real_ws`
-
-`cmdvel_2_ecu`：
+预计修改：
 
 ```text
-src/driver/car_control/cmdvel_2_ecu/cmdvel_2_ecu/convert.py
-src/driver/car_control/cmdvel_2_ecu/config/config.yaml
-src/driver/car_control/cmdvel_2_ecu/config/docking_config.yaml
-src/driver/car_control/cmdvel_2_ecu/test/test_docking_conversion.py
-src/driver/car_control/cmdvel_2_ecu/README.md
+real_ws/src/driver/car_control/cmdvel_2_ecu/
+  cmdvel_2_ecu/convert.py
+  config/*.yaml
+  test/*
+  README.md
+
+multi_map_navigation/src/multi_map_navigation/
+  multi_map_navigation/process_manager.py
+  multi_map_navigation/status_reporter.py
+  config/navigation_config.yaml
+  launch/remote_control.launch.py          # 新增
+  test/*
+
+multi_map_navigation/src/multi_map_navigation_msgs/
+  msg/RemoteControlLease.msg               # 新增
+  msg/RemoteControlState.msg               # 新增
+  srv/BeginRemoteControl.srv                # 新增
+  srv/EndRemoteControl.srv                  # 新增
+  srv/GetRemoteControlState.srv             # 新增
+  CMakeLists.txt
+  package.xml
 ```
 
-主要工作：
+主要工作：控制上下文、远控 launch、全局模式事务、租约、状态发布、健康检查，以及默认
+禁用 `status_reporter` 自动请求和自行关进程路径。
 
-- 增加并校验不可变 `control_context`；
-- 抽取公共门控与上下文门控策略；
-- 只在 `managed` 创建和检查导航专属订阅；
-- 保持转换、限幅、制动和 `/ecu` 进程锁为共用实现；
-- 增加门控分类完整性和两种上下文回归测试。
+### 10.2 my-driving
 
-远程进程组 launch 的归属包在实施前确定。优先放入由 ProcessManager 明确拥有的包，
-不要放进 `car-sensors.service` 的基础设备 launch，避免把任务控制和常驻硬件生命周期
-重新混在一起。
-
-### 8.2 `/home/akun/workspace/Car_jetson/multi_map_navigation`
-
-预计涉及：
+预计修改：
 
 ```text
-src/multi_map_navigation/multi_map_navigation/process_manager.py
-src/multi_map_navigation/multi_map_navigation/status_reporter.py
-src/multi_map_navigation/config/navigation_config.yaml
-src/multi_map_navigation/launch/...
-src/multi_map_navigation/test/...
-src/multi_map_navigation_msgs/srv/...
-```
+apps/server/src/rd_server/relay/
+  registry.py
+  control_service.py
 
-主要工作：
+apps/driving/src/rd_driving/
+  app/control_client.py
+  infrastructure/workers/control_system_thread.py
+  main_window.py
+  ui/widgets/control_panel.py
 
-- 新增 `remote_control` 进程类型、generation、状态和健康检查；
-- 新增单一远程接管事务服务；
-- 统一停车、关闭导航、启动远程和失败清理；
-- 将 `status_reporter` 改为调用接管服务，不再自行串行关闭多个进程；
-- 防止导航启动、地图切换和远程接管并发；
-- 记录当前模式、generation、失败阶段和拒绝原因；
-- 增加并发、晚到回调、启动失败、重复发布者及清理测试。
+apps/vehicle/src/rd_vehicle/
+  application/control_client.py
+  infrastructure/controller/ros2_cmd_vel_controller.py
+  infrastructure/controller/remote_control_bridge.py   # 新增
+  main.py
 
-### 8.3 `/home/akun/workspace/my-driving`
+packages/rd-core/src/rd_core/
+  control.py
+  wire.py
+  settings.py
 
-预计涉及：
-
-```text
-apps/vehicle/src/rd_vehicle/application/control_client.py
-packages/rd-core/src/rd_core/control.py
-apps/vehicle/src/rd_vehicle/main.py
+configs/*.yaml
+tests/*
 apps/vehicle/README.md
-configs/vehicle.lan.yaml
-tests/test_control_supervisor.py
-tests/test_control_clients.py
-tests/test_configuration.py
+docs/control-protocol-v2.zh-CN.md
 ```
 
-主要工作：
+主要工作：服务端接管事务、route 延迟创建、驾驶端状态/UI、车辆端 ROS 接管桥、租约、
+新 epoch 回中、配套协议修订和部署文档。
 
-- 明确 `--components control` 作为受管远程进程入口；
-- 让直接控制路由在本次接管时使用新 epoch 并要求中立输入后才激活；
-- 保留现有输入窗口、序号、超时和失败锁存；
-- 为受管启动提供机器可读的 ready/active/failsafe 状态或等价健康判据；
-- 更新生产启动说明，删除操作者手工管理底盘和转换器的长期用法；
-- 保持媒体组件与控制组件可独立部署和回收。
+ROS 控制器、反馈订阅和接管桥应共享一个明确拥有的 rclpy context/node/executor，避免在
+网络协程中阻塞 ROS 回调，也避免多个组件分别调用全局 `rclpy.shutdown()`。
 
-是否新增本地 ROS 状态话题、服务或仅由进程管理器检查进程与端点，需要在实施阶段选定
-一种方案。不得使用无时间戳、无法区分 generation 的普通 Bool 作为接管完成证明。
+## 11. 分阶段实施
 
-## 9. 分阶段实施
+### 里程碑 0：冻结契约和基线
 
-### 里程碑 0：冻结基线
+1. 保存双方工作树状态、相关 diff、ROS graph 和安装路径；
+2. 闭环 `cur_speed` 单位与 JD03 停车/制动/watchdog 契约；
+3. 定义接管 RPC、ROS 消息、状态、超时和 reason 枚举；
+4. 确认 `rd-vehicle` systemd 用户的 ROS_DOMAIN_ID、RMW、工作区 overlay 和日志权限；
+5. 禁用生产配置中的车辆自动远控触发。
 
-1. 分别保存两个工作树的 `git status --short` 和相关 diff。
-2. 保存现场节点、话题端点、参数、systemd 状态和实际安装路径。
-3. 确认 `cur_speed` 的最终单位契约。
-4. 确认 JD03 的 `brake`、`p_status`、指令中断和硬件 watchdog 行为。
-5. 确认远程平台 HTTP 200、驾驶员分配和控制路由创建的真实时序。
+### 里程碑 1：Car_jetson 远控执行链
 
-### 里程碑 1：转换器上下文策略
+1. 实现 `managed`/`remote_exclusive` 集中门控；
+2. 新增 `remote_control.launch.py`；
+3. 加入 ProcessManager 进程类型、generation 和健康检查；
+4. 通过本地测试服务完成“导航停止 → `/ecu` 归零 → 远控转换器唯一启动”；
+5. 此阶段只用模拟 `/cmd_vel_remote`，不接入公网控制。
 
-1. 实现 Gate 注册表和上下文完整性校验。
-2. `managed` 保持当前导航/对接行为。
-3. `remote_exclusive` 只移除导航专属门控。
-4. 两种上下文共享转换、公共门控和 `/ecu` 锁。
-5. 完成无 ROS 节点的单元测试和 ROS 参数加载测试。
+### 里程碑 2：本地接管事务和租约
 
-### 里程碑 2：受管远程进程组
+1. 新增 Begin/End/State/Lease 接口；
+2. 实现全局模式锁和后台状态机；
+3. 实现实测静止、所有权释放、ready 和失败清理；
+4. 实现代理/网络失效时的本地租约停止；
+5. 将 `status_reporter` 的旧自动旁路关闭。
 
-1. 创建远程进程组 launch。
-2. 将 `rd-vehicle --components control` 和远程转换器纳入同一清理边界。
-3. ProcessManager 增加 `remote_control` 生命周期、代次和健康检查。
-4. 验证任一子进程退出时整组回收。
+### 里程碑 3：my-driving 接管控制面
 
-### 里程碑 3：原子接管事务
+1. 服务端注册不再自动创建 route；
+2. 实现驾驶端 request/cancel、车辆 state report 和服务端超时；
+3. ready 后才创建 epoch；stop 后保持无 route；
+4. 覆盖重复请求、并发驾驶端、断线、晚到状态和服务端重启测试；
+5. 升级配套协议修订，旧客户端明确收到 `protocol_upgrade_required`。
 
-1. 实现导航停车和持续实测静止确认。
-2. 实现导航进程组退出与 `/ecu` 所有权释放确认。
-3. 启动远程进程组并校验端点和参数。
-4. 拒绝并发的导航启动、地图切换或第二次接管。
-5. 所有失败路径落入 `SAFE_STOP`，不自动恢复旧任务。
+### 里程碑 4：车辆代理与驾驶端 UI
 
-### 里程碑 4：车辆端新代次和回中
+1. `rd-vehicle control` 接入本地 ROS 服务、状态和租约；
+2. 驾驶端按钮改为发起/取消真实接管事务；
+3. UI 区分申请中、车辆停车中、切换中、等待回中、活动、释放和失败；
+4. 双端强制 route 后新鲜回中；
+5. 车况反馈在接管前、接管中和结束后保持可用。
 
-1. 远程接管只接受新的控制路由 epoch。
-2. 第一条可执行输入必须为中立输入。
-3. 旧 epoch、旧序号、接管前缓存和晚到执行结果全部拒绝。
-4. 输出 ready、active、failsafe 和原因供接管事务观测。
+### 里程碑 5：联合验证和发布
 
-### 里程碑 5：状态报告与平台联动
+1. 回环 QUIC + 模拟 ROS 完成端到端自动化；
+2. 再进行无轮运动的架空台架验证；
+3. 最后在封闭低速场地验证实际控制与停止；
+4. 记录匹配提交、安装产物、配置、验证数据和回退步骤；
+5. 通过完成标准后，生产文档才删除手工拼装转换器的主流程。
 
-1. `status_reporter` 只触发单一接管服务。
-2. 分别上报“平台接受”“本地切换中”“远程就绪”“远程激活”和“接管失败”。
-3. HTTP、ROS 服务和进程管理均不得长期阻塞订阅回调。
-4. 失败可以按明确策略重新请求，但不能复用旧 generation。
+每个里程碑在各自仓库独立提交，不能把 `Car_jetson` 当前其他未提交导航/感知修改混入
+远控提交。
 
-### 里程碑 6：联合验证和文档切换
+## 12. 验证计划
 
-1. 完成两个工作区的配套版本、构建和部署记录。
-2. 更新车辆端和 `Car_jetson` 正式启动说明。
-3. 先完成无硬件和回环 ROS 验证，再进入台架或封闭场地。
-4. 实车验收完成前保留“停车未物理确认”的明确提示。
+### 12.1 单元测试
 
-每个里程碑应独立提交并通过对应测试，不把外部工作区既有未提交内容混入提交。
+- 注册双方后 route 仍为空；
+- 未认证、错误角色、错误 session、重复 request 被拒绝；
+- 只有当前车辆 principal 能报告 ready；
+- ready 前任何控制 Datagram 都不能到车辆；
+- stop 后不会自动生成下一 epoch；
+- 旧 request/generation/epoch/回调不能改变新事务；
+- `begin_route()` 必须先接受中立输入；
+- 所有转换器 Gate 已分类，两个上下文公共保护一致；
+- ProcessManager 每一阶段失败都可清理且状态原因正确；
+- 租约超时独立于服务端触发本地停止；
+- 自动远控请求默认关闭。
 
-## 10. 验证计划
+### 12.2 无硬件集成测试
 
-### 10.1 单元测试
+使用真实 relay、驾驶/车辆客户端和模拟 ROS graph 验证：
 
-- 所有 Gate 均已分类，新增未分类 Gate 导致测试失败；
-- 未知 `control_context` 启动失败；
-- `managed` 缺失定位、`/sensors_ready` 或必要坑洞状态时禁止运动；
-- `remote_exclusive` 不因上述导航状态缺失而锁止；
-- 两种上下文都拒绝过期车况、手动模式、过期指令和非法值；
-- 远程新 epoch 必须先中立输入；
-- 旧 epoch 和旧 generation 的回调无效；
-- ProcessManager 接管各步骤失败后均完成清理；
-- 重复接管、地图切换和导航启动不能并发成功。
+1. 驾驶端登录后能看车况，但不能发送控制；
+2. 点击开始后依次看到本地状态，ready 前 epoch 为空；
+3. 导航转换器退出后 `/ecu` 为 0，再启动唯一远控转换器；
+4. 切换过程中 `/ecu` 不出现非零脉冲；
+5. 持续非中立输入不能激活，回中后才开始 ACK；
+6. 断驾驶端、断车辆端、杀代理、杀转换器、停反馈和切手动模式均进入预期停止；
+7. 故障后旧命令不会在下一次接管重放；
+8. 远控结束后不自动恢复旧导航目标。
 
-### 10.2 无硬件 ROS 集成测试
-
-使用模拟 `/vehicle_status` 和模拟转换器/控制进程验证：
-
-1. 导航模式只有一个 `/ecu` 发布者；
-2. 导航停车并退出后 `/ecu` 发布者归零；
-3. 远程模式启动后恢复为一个预期发布者；
-4. 切换过程中没有非零 `/ecu` 脉冲；
-5. 导航专属心跳缺失不影响远程，但公共车况失效立即阻止远程；
-6. 杀死远程任一子进程后整组退出；
-7. 远程失败后不会自动重启旧导航任务；
-8. 远程退出后旧命令不会在下一次 generation 重放。
-
-### 10.3 现场只读检查
-
-```bash
-systemctl status car-sensors.service
-ros2 node list --no-daemon
-ros2 topic info /cmd_vel_remote --verbose --no-daemon
-ros2 topic info /cmd_vel_selected --verbose --no-daemon
-ros2 topic info /ecu --verbose --no-daemon
-ros2 topic info /vehicle_status --verbose --no-daemon
-ros2 topic info /sensors_ready --verbose --no-daemon
-ros2 param get /cmdvel_to_ecu control_context
-ros2 param get /cmdvel_to_ecu cmd_vel_topic
-```
-
-端点存在只表示通信发现成功，不能作为底盘已经执行或停车的证据。
-
-### 10.4 台架和封闭场地
+### 12.3 台架与封闭场地
 
 由具备现场安全条件的人员执行：
 
-1. 车辆架空或使用封闭低速区域；
-2. 验证导航到远程切换前确实停稳；
-3. 验证接管前非中立输入不会造成运动；
-4. 验证远程正常前进、倒车、转向和限幅；
-5. 验证断网、停止输入、结束控制进程、车况过期和人工接管；
-6. 测量停止响应、实际停车时间和距离；
-7. 对照 `brake`、`p_status`、轮速和独立现场观测；
-8. 验证失败后不能自动恢复旧目标。
+1. 架空车轮或使用封闭低速区域，实体急停可立即操作；
+2. 记录导航到远控交接前的实测停车过程；
+3. 验证回中、前进、倒车、转向、限幅和底盘反馈；
+4. 分别制造输入停止、网络中断、代理退出、转换器退出、车况过期和人工接管；
+5. 测量停止请求、反馈静止和现场物理静止的时间/距离；
+6. 对照 CAN、`/vehicle_status`、`/ecu`、轮速和独立现场观测；
+7. 任何单位、制动或 watchdog 结果与契约不符时立即停止验收并回到 SAFE_STOP。
 
-## 11. 发布与回退
+## 13. 发布与回退
 
-该改造跨越两个工作区，必须作为匹配版本联合部署：
+该功能跨两个仓库，必须配套部署：
 
-1. 记录 `my-driving` 与 `Car_jetson` 的匹配提交和安装产物；
-2. 部署前保存现有配置、systemd 单元和构建产物；
-3. 先停止导航及远程控制进程，保持基础底盘服务处于已知状态；
-4. 按依赖顺序构建消息、转换器、进程管理器和车辆端；
-5. 先运行无硬件测试，再允许现场低速验证；
-6. 回退时同时恢复双方代码、launch、配置和服务，不能只回退一侧；
-7. 回退后重新确认 `/ecu` 只有一个发布者；
-8. 任何版本不匹配、端点数量异常或停车语义不明时停止实车测试。
+1. 记录 `my-driving` 和 `Car_jetson` 的匹配提交与协议修订；
+2. 先部署消息和 Car_jetson 本地状态机，保持远控功能开关关闭；
+3. 再部署 relay、驾驶端和常驻车辆代理；
+4. 通过无硬件检查后才打开 `remote_takeover_enabled`；
+5. 启用前确认 `/ecu` 只有当前预期发布者；
+6. 回退时同时恢复双方代码、配置、launch、systemd 环境和协议版本；
+7. 任一侧版本不匹配时拒绝接管，不做兼容降级；
+8. 回退后仍须检查残留进程、`/ecu`、车辆静止和导航启动条件。
 
-## 12. 实施前必须确认
+## 14. 一期完成标准
 
-1. `rd-vehicle control` 是由 ProcessManager 直接管理，还是由独立 systemd 服务管理并
-   增加本地输出授权接口；第一版推荐前者。
-2. 远程平台何时创建控制路由，控制进程在 HTTP 请求前还是请求后注册。
-3. 驾驶端是否接受每次接管重新回中和建立新 epoch。
-4. `cur_speed` 在当前车型、消息定义和驱动实现中的最终单位。
-5. JD03 零 `Twist`、`Ecu.brake`、`p_status`、CAN 指令中断和真实停车之间的关系。
-6. 远程失效后由谁决定恢复导航，第一版默认只能人工或新任务触发。
-7. 远程进程的凭据、CA、token 和日志由哪个服务账户提供，禁止写入仓库。
-8. `Car_jetson` 当前大量未提交修改的负责人、提交边界和可构建基线。
+只有全部满足以下条件，一期才算完成：
 
-## 13. 完成标准
+- 驾驶端按钮发起的是服务端和车辆本地都可观察的接管事务；
+- 车辆端注册在线不等于开放控制路由，Car_jetson ready 前没有 epoch；
+- 生产环境不再依赖人工启动 `cmdvel_2_ecu` 或重复启动底盘驱动；
+- 导航与远控切换全过程 `/ecu` 最多一个发布者；
+- `managed` 和 `remote_exclusive` 门控集中、完整且有测试；
+- 新 request、新 generation、新 epoch 和新鲜回中共同阻止旧指令重放；
+- 正常停止和所有已列故障都能撤销 route、请求停止并清理远控进程组；
+- 失败后不自动恢复旧导航任务；
+- `status_reporter` 不会在一期自行发起远控或自行拆导航进程；
+- `cur_speed`、制动和 watchdog 契约已通过匹配车型验证；
+- 回环、模拟 ROS、架空台架和封闭低速场地均有可追溯记录；
+- 双方匹配版本、部署与回退步骤已归档。
 
-只有同时满足以下条件，才能把本阶段标记为完成：
+## 15. 二期演进接口
 
-- 生产运行不再需要手工启动第二个底盘驱动或手工拼接转换器参数；
-- 导航与远程接管由 ProcessManager 的单一事务管理；
-- 切换全过程 `/ecu` 最多一个发布者；
-- `managed` 和 `remote_exclusive` 的门控分类集中、完整且有自动化测试；
-- 导航专属门控不再阻止远程独占；
-- 公共底盘保护在远程模式中全部保留；
-- 接管后必须使用新 epoch 和中立输入；
-- 所有失败路径均可观察、可清理且不自动恢复旧运动目标；
-- 双方工作区的匹配版本、验证结果和回退步骤有记录；
-- 台架或封闭场地完成实际停止行为验证，且文档没有把软件请求写成物理停车保证。
+二期“车辆自动发起远控请求”复用同一接管事务：车辆只向平台提交带原因和现场状态的
+`takeover_offer`，由平台分配/通知驾驶员，驾驶员接受后仍走本文的 Begin → Ready →
+Epoch → Neutral → Active 流程。二期不得恢复 `status_reporter` 收到 HTTP 200 后直接关闭
+多个进程的旧实现，也不得绕过一期建立的本地 generation、租约和 `/ecu` 所有权检查。
