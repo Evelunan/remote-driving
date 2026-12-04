@@ -32,12 +32,15 @@ async def test_vehicle_uses_latest_bound_route_and_stops_on_its_command_deadline
     vehicle._loop = asyncio.get_running_loop()
     vehicle.supervisor = ControlSupervisor(adapter, timeout_s=0.3, on_result=vehicle._post_result)
     generation = vehicle._generation = object()
-    old, epoch, next_epoch = uuid4(), uuid4(), uuid4()
+    old, epoch, request_id = uuid4(), uuid4(), uuid4()
+    vehicle._takeover_request_id = request_id
 
     def route(revision, current):
         vehicle._event(generation, "control_route", {
             "epoch": str(current) if current else None,
-            "vehicle_principal": "vehicle" if current else None, "revision": revision,
+            "vehicle_principal": "vehicle",
+            "request_id": str(request_id) if current else None,
+            "revision": revision,
         })
 
     def windows(target):
@@ -56,26 +59,70 @@ async def test_vehicle_uses_latest_bound_route_and_stops_on_its_command_deadline
         await until(lambda: len(windows(epoch)) >= 2)
         assert not commands and not stops and not windows(old)
         token = windows(epoch)[-1].payload.token
+        drive(epoch, token, 0, 0.5, 0)
+        assert not commands and vehicle._last_seq is None
         drive(epoch, token, 0, 0, 1)
         await until(lambda: any(isinstance(pkt.payload, Execution) and pkt.seq == 0 for pkt in frames))
         assert commands == [(0, 1, 0)]
-        drive(epoch, token, 0, 0.5, 0)
-        drive(old, token, 1, 0.6, 0)
-        assert vehicle._last_seq == 0
+        drive(epoch, token, 1, 0.5, 0)
+        await until(lambda: commands[-1] == (0.5, 0, 0))
+        drive(epoch, token, 1, 0.7, 0)
+        drive(old, token, 2, 0.6, 0)
+        assert vehicle._last_seq == 1
 
-        await until(lambda: events == [("stop_control", {"epoch": str(epoch)})])
+        await until(lambda: events == [("stop_control", {
+            "request_id": str(request_id), "epoch": str(epoch),
+        })])
         await until(lambda: stops)
         drive(epoch, token, 2, 1, 0)
-        route(3, next_epoch)
-        await until(lambda: windows(next_epoch))
-        drive(next_epoch, token, 0, 1, 0)  # Fresh route cannot use an old window.
-        assert vehicle._last_seq is None
-        drive(next_epoch, windows(next_epoch)[-1].payload.token, 0, 0.25, 0)
-        await until(lambda: commands == [(0, 1, 0), (0.25, 0, 0)])
-        route(4, None)
-        await until(lambda: len(stops) == 2)
+        route(3, None)
         assert vehicle.epoch is None
     finally:
         watch.cancel()
         await asyncio.gather(watch, return_exceptions=True)
         assert vehicle.supervisor.close()
+
+
+@pytest.mark.asyncio
+async def test_local_takeover_rejection_without_generation_is_reported_immediately(
+    monkeypatch,
+):
+    reports = []
+
+    async def inline(function, *args):
+        return function(*args)
+
+    monkeypatch.setattr(
+        "rd_vehicle.application.control_client.asyncio.to_thread", inline)
+
+    class Protocol:
+        rpc_ready = True
+
+        async def request(self, method, params):
+            reports.append((method, params))
+            self.rpc_ready = False
+            return {"accepted": True, "route_issued": False}
+
+    adapter = SimpleNamespace(
+        begin=lambda request_id, initiator: {
+            "accepted": False,
+            "local_generation": 0,
+            "state": "safe_stop",
+            "reason": "local_busy",
+        },
+    )
+    vehicle = VehicleControlClient(
+        VehicleSettings(session=42), SimpleNamespace(takeover=adapter))
+    request_id = uuid4()
+    vehicle.connection = SimpleNamespace(protocol=Protocol())
+    vehicle._takeover_desired = (request_id, "driving")
+
+    await vehicle._takeover_watch()
+
+    assert reports == [("report_takeover_state", {
+        "request_id": str(request_id),
+        "local_generation": 0,
+        "state": "safe_stop",
+        "reason": "local_busy",
+    })]
+    assert vehicle._takeover_request_id is None

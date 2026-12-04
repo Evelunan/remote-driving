@@ -8,28 +8,43 @@ from uuid import UUID
 
 VERSION = 2
 ALPN = "rd-control/2"
-CONTROL_REVISION = "direct-control/5"
+CONTROL_REVISION = "direct-control/6"
 MAX_VEHICLE_STATUS_AGE_MS = 10_000
 _HEADER = struct.Struct("!2sBBH16sIQ")
 _VEHICLE_STATUS_FIELDS = "BffffBBBB"
 
 
-def parse_control_route(params: dict) -> tuple[int, UUID | None, str | None]:
+def parse_control_route(
+    params: dict,
+) -> tuple[int, UUID | None, str | None, UUID | None]:
     """Validate a relay's connection-scoped route change, including an offline peer."""
-    if not isinstance(params, dict) or set(params) != {"revision", "epoch", "vehicle_principal"}:
+    if not isinstance(params, dict) or set(params) != {
+        "revision", "epoch", "vehicle_principal", "request_id"
+    }:
         raise ValueError("invalid control route")
     revision = params["revision"]
     if type(revision) is not int or revision <= 0:
         raise ValueError("invalid route revision")
-    value, principal = params["epoch"], params["vehicle_principal"]
-    if value is None and principal is None:
-        return revision, None, None
-    if not isinstance(value, str) or not isinstance(principal, str) or not 1 <= len(principal) <= 128:
+    value = params["epoch"]
+    principal = params["vehicle_principal"]
+    request_value = params["request_id"]
+    if principal is not None and (
+        not isinstance(principal, str) or not 1 <= len(principal) <= 128
+    ):
+        raise ValueError("invalid control route principal")
+    if value is None and request_value is None:
+        return revision, None, principal, None
+    if (
+        not isinstance(value, str)
+        or not isinstance(request_value, str)
+        or principal is None
+    ):
         raise ValueError("invalid control route identity")
     epoch = UUID(value)
-    if epoch.int == 0:
+    request_id = UUID(request_value)
+    if epoch.int == 0 or request_id.int == 0:
         raise ValueError("empty control route epoch")
-    return revision, epoch, principal
+    return revision, epoch, principal, request_id
 
 
 class Kind(IntEnum):

@@ -16,8 +16,8 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts/manage_release.py"
 spec = importlib.util.spec_from_file_location("release_management", SCRIPT)
 release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
-OLD_PROTOCOL = {"control_alpn": "rd-control/2", "control_revision": "direct-control/4"}
-NEW_PROTOCOL = {"control_alpn": "rd-control/2", "control_revision": "direct-control/5"}
+OLD_PROTOCOL = {"control_alpn": "rd-control/2", "control_revision": "direct-control/5"}
+NEW_PROTOCOL = {"control_alpn": "rd-control/2", "control_revision": "direct-control/6"}
 
 
 def write_wire(path, protocol):
@@ -105,7 +105,7 @@ def test_invalid_candidate_does_not_change_current(installation, fault):
     if fault == "incomplete":
         manifest["ready"] = False
     elif fault == "protocol":
-        manifest["compatibility"]["control_revision"] = "direct-control/6"
+        manifest["compatibility"]["control_revision"] = "direct-control/7"
     elif fault == "mislabeled":
         # The manifest names an accepted protocol that the installed wheel lacks.
         manifest["compatibility"] = OLD_PROTOCOL

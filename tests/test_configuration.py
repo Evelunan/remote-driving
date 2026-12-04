@@ -39,6 +39,7 @@ def test_vehicle_lan_routes_ros2_commands_to_remote_topic():
         environ={},
     )
     assert loaded.value.ros2.cmd_vel_topic == "/cmd_vel_remote"
+    assert loaded.value.ros2.takeover_enabled
     assert loaded.sources["ros2.cmd_vel_topic"] == "file"
 
 
@@ -85,6 +86,13 @@ def test_arrays_replace_and_are_deeply_immutable(tmp_path):
         ("ros2:\n  cmd_vel_topic: cmd_vel_remote", "cmd_vel_topic"),
         ("ros2:\n  cmd_vel_topic: /cmd-vel", "cmd_vel_topic"),
         ("ros2:\n  cmd_vel_topic: /cmd//vel", "cmd_vel_topic"),
+        ("ros2:\n  begin_remote_control_service: relative", "begin_remote_control_service"),
+        ("ros2:\n  takeover_service_timeout_s: 0", "takeover_service_timeout_s"),
+        ("ros2:\n  takeover_enabled: true", "ROS takeover"),
+        (
+            "controller: ros2\nros2:\n  takeover_enabled: true\nfeedback:\n  enabled: false",
+            "ROS takeover",
+        ),
     ],
 )
 def test_invalid_configuration_fails_with_field_path(tmp_path, contents, match):

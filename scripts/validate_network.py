@@ -538,8 +538,27 @@ async def validate(args, cache, gate, interrupted):
                                 )
                             report["held_input_did_not_rearm"] = True
                             await until(
-                                lambda: control_registered()
-                                and driver.epoch is not None and driver.epoch != old_epoch
+                                control_registered
+                            )
+                            await until(
+                                lambda: (
+                                    driver.epoch is not None
+                                    and driver.epoch != old_epoch
+                                )
+                                or not driver.control_requested
+                            )
+                            if not driver.control_requested:
+                                await until(driver.request_start_control)
+                            await until(
+                                lambda: driver.epoch is not None
+                                and driver.epoch != old_epoch
+                            )
+                            await duration(
+                                0.25,
+                                lambda: (
+                                    not driver.armed
+                                    and controller.commands[-1] == (0, 0)
+                                ),
                             )
                             throttle = 0.0
                             await until(

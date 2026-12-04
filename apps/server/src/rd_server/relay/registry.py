@@ -38,6 +38,7 @@ class Binding:
 class ControlRoute:
     session: int
     epoch: UUID
+    request_id: UUID
     driver: object
     vehicle: object
     last_control: int | None = None
@@ -48,6 +49,17 @@ class ControlRoute:
     samples: OrderedDict = field(default_factory=OrderedDict)
 
 
+@dataclass
+class Takeover:
+    session: int
+    request_id: UUID
+    driver: object
+    vehicle: object
+    deadline: float | None
+    local_generation: int | None = None
+    state: str = "takeover_requested"
+
+
 class Registry:
     def __init__(self, auth: AuthProvider, settings: RelaySettings):
         self.auth, self.settings = auth, settings
@@ -55,6 +67,7 @@ class Registry:
         self.vehicles = {}
         self.drivers = {}
         self.routes = {}
+        self.takeovers = {}
         self._revision = 0
 
     def register(self, peer, params):
@@ -86,7 +99,7 @@ class Registry:
                 raise RpcError("driver_already_connected")
             self.drivers[session] = peer
         binding = self.bindings[peer] = Binding(principal, session, uuid4())
-        self._refresh_route(session)
+        self._publish_route(session)
         if peer not in self.bindings:
             raise RpcError("connection_closed")
         return {
@@ -111,39 +124,221 @@ class Registry:
             raise RpcError("access_denied") from None
         return binding
 
-    def _refresh_route(self, session):
-        previous = self.routes.pop(session, None)
-        if previous is not None:
-            for peer in (previous.driver, previous.vehicle):
-                peer.discard_pending_datagrams()
+    def _notify(self, peer, method, params):
+        if peer is None or peer not in self.bindings:
+            return False
+        try:
+            peer.notify(method, params)
+            return True
+        except (ConnectionError, RpcError):
+            self.unregister(peer)
+            peer.close(error_code=0x103, reason_phrase="notification_failed")
+            return False
+
+    def _publish_route(self, session):
         driver = self.drivers.get(session)
         vehicle = self.vehicles.get(session)
+        route = self.routes.get(session)
         self._revision += 1
-        params = {"revision": self._revision, "epoch": None, "vehicle_principal": None}
-        if driver is not None and vehicle is not None:
-            route = ControlRoute(session, uuid4(), driver, vehicle)
-            self.routes[session] = route
-            params.update(epoch=str(route.epoch), vehicle_principal=self.bindings[vehicle].principal.id)
+        params = {
+            "revision": self._revision,
+            "epoch": str(route.epoch) if route is not None else None,
+            "request_id": str(route.request_id) if route is not None else None,
+            "vehicle_principal": (
+                self.bindings[vehicle].principal.id
+                if vehicle is not None and vehicle in self.bindings
+                else None
+            ),
+        }
         # A route event may precede its registration reply or a previous event.
         # Receivers use the revision to ignore late events from older routes.
         for peer in (vehicle, driver):
-            if peer is not None and peer in self.bindings:
-                try:
-                    peer.notify("control_route", params)
-                except (ConnectionError, RpcError):
-                    self.unregister(peer)
-                    peer.close(error_code=0x103, reason_phrase="notification_failed")
-                    return  # unregister notified the survivor with the newer revision.
+            if (
+                peer is not None
+                and peer in self.bindings
+                and not self._notify(peer, "control_route", params)
+            ):
+                return  # unregister notified the survivor with a newer revision.
+
+    @staticmethod
+    def _parse_request_id(value, error):
+        if not isinstance(value, str):
+            raise RpcError(error)
+        try:
+            request_id = UUID(value)
+        except ValueError:
+            raise RpcError(error) from None
+        if request_id.int == 0 or str(request_id) != value:
+            raise RpcError(error)
+        return request_id
+
+    def _takeover_state(self, transaction, state=None, reason=""):
+        return {
+            "request_id": str(transaction.request_id),
+            "local_generation": transaction.local_generation or 0,
+            "state": state or transaction.state,
+            "reason": reason,
+        }
+
+    def _withdraw_route(self, session):
+        route = self.routes.pop(session, None)
+        if route is not None:
+            for target in (route.driver, route.vehicle):
+                target.discard_pending_datagrams()
+        return route
+
+    def _finish_takeover(self, session, reason, *, state="cancelled"):
+        transaction = self.takeovers.pop(session, None)
+        self._withdraw_route(session)
+        self._publish_route(session)
+        if transaction is None:
+            return
+        self._notify(
+            transaction.driver,
+            "takeover_state",
+            self._takeover_state(transaction, state, reason),
+        )
+        self._notify(
+            transaction.vehicle,
+            "takeover_cancelled",
+            self._takeover_state(transaction, state, reason),
+        )
+
+    def request_takeover(self, peer, params):
+        binding = self._binding(peer, "driving")
+        if set(params) != {"request_id"}:
+            raise RpcError("invalid_takeover")
+        request_id = self._parse_request_id(
+            params.get("request_id"), "invalid_takeover")
+        self.sweep()
+        vehicle = self.vehicles.get(binding.session)
+        if vehicle is None or vehicle not in self.bindings:
+            raise RpcError("vehicle_offline")
+        existing = self.takeovers.get(binding.session)
+        if existing is not None:
+            if existing.driver is peer and existing.request_id == request_id:
+                return self._takeover_state(existing)
+            raise RpcError("takeover_busy")
+        if binding.session in self.routes:
+            raise RpcError("control_active")
+        transaction = Takeover(
+            binding.session,
+            request_id,
+            peer,
+            vehicle,
+            time.monotonic() + self.settings.takeover_timeout_s,
+        )
+        self.takeovers[binding.session] = transaction
+        event = {
+            "request_id": str(request_id),
+            "initiator": "driving",
+        }
+        if not self._notify(vehicle, "takeover_requested", event):
+            self.takeovers.pop(binding.session, None)
+            raise RpcError("vehicle_offline")
+        state = self._takeover_state(transaction)
+        self._notify(peer, "takeover_state", state)
+        return state
+
+    def cancel_takeover(self, peer, params):
+        binding = self._binding(peer, "driving")
+        if set(params) != {"request_id"}:
+            raise RpcError("invalid_takeover_cancel")
+        request_id = self._parse_request_id(
+            params.get("request_id"), "invalid_takeover_cancel")
+        transaction = self.takeovers.get(binding.session)
+        if (transaction is None or transaction.driver is not peer or
+                transaction.request_id != request_id):
+            return {"cancelled": False}
+        self._finish_takeover(binding.session, "driver_cancelled")
+        return {"cancelled": True}
+
+    def _issue_route(self, transaction):
+        if (
+            self.takeovers.get(transaction.session) is not transaction
+            or self.drivers.get(transaction.session) is not transaction.driver
+            or self.vehicles.get(transaction.session) is not transaction.vehicle
+        ):
+            return False
+        if transaction.session in self.routes:
+            return True
+        self.routes[transaction.session] = ControlRoute(
+            transaction.session,
+            uuid4(),
+            transaction.request_id,
+            transaction.driver,
+            transaction.vehicle,
+        )
+        transaction.deadline = None
+        self._publish_route(transaction.session)
+        return True
+
+    def report_takeover_state(self, peer, params):
+        binding = self._binding(peer, "vehicle")
+        if set(params) != {
+            "request_id", "local_generation", "state", "reason"
+        }:
+            raise RpcError("invalid_takeover_state")
+        request_id = self._parse_request_id(
+            params.get("request_id"), "invalid_takeover_state")
+        generation = params.get("local_generation")
+        state = params.get("state")
+        reason = params.get("reason")
+        allowed = {
+            "remote_requested", "stopping_navigation",
+            "waiting_measured_stop", "releasing_ecu_owner",
+            "starting_remote", "remote_ready", "remote_active",
+            "releasing_remote", "safe_stop", "idle",
+        }
+        if (
+            type(generation) is not int or generation < 0
+            or (generation == 0 and state != "safe_stop")
+            or state not in allowed
+            or not isinstance(reason, str) or len(reason) > 256
+        ):
+            raise RpcError("invalid_takeover_state")
+        transaction = self.takeovers.get(binding.session)
+        if (
+            transaction is None
+            or transaction.vehicle is not peer
+            or transaction.request_id != request_id
+        ):
+            return {"accepted": False, "route_issued": False}
+        if (
+            generation > 0
+            and transaction.local_generation not in (None, generation)
+        ):
+            return {"accepted": False, "route_issued": False}
+        if generation > 0:
+            transaction.local_generation = generation
+        transaction.state = state
+        if state in {"safe_stop", "idle"}:
+            self._finish_takeover(binding.session, reason, state=state)
+            return {"accepted": True, "route_issued": False}
+        self._notify(
+            transaction.driver,
+            "takeover_state",
+            self._takeover_state(transaction, reason=reason),
+        )
+        issued = state == "remote_ready" and self._issue_route(transaction)
+        return {"accepted": True, "route_issued": bool(issued)}
 
     def stop_control(self, peer, params):
         binding = self._binding(peer)
-        if set(params) != {"epoch"} or not isinstance(params["epoch"], str):
+        if set(params) != {"request_id", "epoch"}:
             raise RpcError("invalid_stop")
+        request_id = self._parse_request_id(
+            params.get("request_id"), "invalid_stop")
         route = self.routes.get(binding.session)
-        if route is None or params["epoch"] != str(route.epoch):
+        if (
+            route is None
+            or peer not in (route.driver, route.vehicle)
+            or params.get("epoch") != str(route.epoch)
+            or request_id != route.request_id
+        ):
             return {"stopped": False}
-        # Epoch changes invalidate every queued command, window and receipt.
-        self._refresh_route(binding.session)
+        # Revoke the epoch before asking the vehicle to release local ownership.
+        self._finish_takeover(binding.session, "control_stopped")
         return {"stopped": True}
 
     def unregister(self, peer):
@@ -151,11 +346,11 @@ class Registry:
         if binding is None:
             return
         peers = self.vehicles if binding.principal.role == "vehicle" else self.drivers
-        del peers[binding.session]
+        peers.pop(binding.session, None)
         driver = self.bindings.get(self.drivers.get(binding.session))
         if driver is not None:
             driver.status_requests.clear()
-        self._refresh_route(binding.session)
+        self._finish_takeover(binding.session, "peer_disconnected")
 
     def sweep(self):
         for peer, binding in list(self.bindings.items()):
@@ -164,6 +359,10 @@ class Registry:
             except AuthorizationError:
                 self.unregister(peer)
                 peer.close(error_code=0x103, reason_phrase="credentials_expired")
+        now = time.monotonic()
+        for session, transaction in list(self.takeovers.items()):
+            if transaction.deadline is not None and now >= transaction.deadline:
+                self._finish_takeover(session, "takeover_timeout", state="safe_stop")
 
     def _route_status(self, binding, packet):
         request = isinstance(packet.payload, VehicleStatusRequest)

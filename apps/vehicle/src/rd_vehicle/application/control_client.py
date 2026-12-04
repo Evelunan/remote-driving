@@ -4,11 +4,13 @@ import asyncio
 import secrets
 import time
 from collections import OrderedDict
+from uuid import UUID
 
 from rd_core.control import Command, ControlState, ControlSupervisor, is_newer
 from rd_core.logging import SampledControlLog, get_logger
 from rd_core.settings import VehicleSettings
 from rd_core.wire import (
+    CONTROL_REVISION,
     Control,
     Execution,
     ExecutionStatus,
@@ -24,7 +26,6 @@ from rd_quic.framing import RpcError
 from rd_vehicle.shutdown import ComponentCleanupError
 
 logger = get_logger(__name__)
-CONTROL_REVISION = "direct-control/5"
 
 
 class VehicleControlClient:
@@ -54,6 +55,14 @@ class VehicleControlClient:
         self._window_drop_log = SampledControlLog(logger)
         self._route_revision = 0
         self._pending_epoch = None
+        self._takeover_request_id = None
+        self._takeover_initiator = None
+        self._takeover_local_generation = 0
+        self._takeover_desired = None
+        self._takeover_cancel_reason = None
+        self._takeover_changed = asyncio.Event()
+        self._reported_takeover_state = None
+        self._mock_takeover_generation = 0
         self._loop = None
         self.state = "disconnected"
 
@@ -88,7 +97,10 @@ class VehicleControlClient:
                 protocol.discard_pending_datagrams()
                 if notify:
                     try:
-                        protocol.notify("stop_control", {"epoch": str(epoch)})
+                        protocol.notify("stop_control", {
+                            "request_id": str(self._takeover_request_id),
+                            "epoch": str(epoch),
+                        })
                     except (ConnectionError, RpcError):
                         protocol.close(error_code=0x105, reason_phrase="stop_control_failed")
         self._status(
@@ -101,10 +113,40 @@ class VehicleControlClient:
     def _event(self, generation, method, params):
         if generation is not self._generation:
             return
+        if method == "takeover_requested":
+            if set(params) != {"request_id", "initiator"}:
+                raise RpcError("invalid_takeover_request")
+            try:
+                request_id = UUID(params["request_id"])
+            except (ValueError, TypeError):
+                raise RpcError("invalid_takeover_request") from None
+            if params["initiator"] != "driving":
+                raise RpcError("invalid_takeover_request")
+            self._takeover_desired = (request_id, params["initiator"])
+            self._takeover_cancel_reason = None
+            self._takeover_changed.set()
+            return
+        if method == "takeover_cancelled":
+            if set(params) != {
+                "request_id", "local_generation", "state", "reason"
+            }:
+                raise RpcError("invalid_takeover_cancel")
+            try:
+                request_id = UUID(params["request_id"])
+            except (ValueError, TypeError):
+                raise RpcError("invalid_takeover_cancel") from None
+            if request_id in {
+                self._takeover_request_id,
+                self._takeover_desired[0] if self._takeover_desired else None,
+            }:
+                self._takeover_desired = None
+                self._takeover_cancel_reason = params["reason"]
+                self._takeover_changed.set()
+            return
         if method != "control_route":
             raise RpcError("unexpected_route_event")
         try:
-            revision, epoch, _ = parse_control_route(params)
+            revision, epoch, _, request_id = parse_control_route(params)
         except ValueError:
             raise RpcError("invalid_control_route") from None
         if revision <= self._route_revision:
@@ -114,9 +156,156 @@ class VehicleControlClient:
             return
         if self.epoch is not None:
             self._retire("control route changed", notify=False)
+        if epoch is not None and request_id != self._takeover_request_id:
+            raise RpcError("unexpected_takeover_route")
         # The relay may publish the route before registration completes. A
         # previous device operation may also still be finishing its safe stop.
         self._pending_epoch = epoch
+
+    async def _report_takeover(self, state, reason=""):
+        if (
+            self.connection is None
+            or self._takeover_request_id is None
+            or self._takeover_local_generation < 0
+            or (self._takeover_local_generation == 0 and state != "safe_stop")
+            or not self.connection.protocol.rpc_ready
+        ):
+            return False
+        marker = (state, reason)
+        if marker == self._reported_takeover_state:
+            return True
+        result = await self.connection.protocol.request(
+            "report_takeover_state",
+            {
+                "request_id": str(self._takeover_request_id),
+                "local_generation": self._takeover_local_generation,
+                "state": state,
+                "reason": reason,
+            },
+        )
+        if not result.get("accepted", False):
+            return False
+        self._reported_takeover_state = marker
+        return True
+
+    @staticmethod
+    def _local_state(snapshot):
+        if isinstance(snapshot, dict):
+            return (
+                snapshot.get("state", "safe_stop"),
+                snapshot.get("reason", "invalid_local_state"),
+            )
+        return snapshot.state, snapshot.reason
+
+    async def _begin_local_takeover(self, request_id, initiator):
+        adapter = getattr(self.controller, "takeover", None)
+        if adapter is None:
+            self._mock_takeover_generation += 1
+            return {
+                "accepted": True,
+                "local_generation": self._mock_takeover_generation,
+                "state": "remote_ready",
+                "reason": "",
+            }
+        return await asyncio.to_thread(adapter.begin, str(request_id), initiator)
+
+    async def _end_local_takeover(self, reason):
+        adapter = getattr(self.controller, "takeover", None)
+        if adapter is not None and self._takeover_request_id is not None:
+            await asyncio.to_thread(
+                adapter.end,
+                str(self._takeover_request_id),
+                self._takeover_local_generation,
+                reason,
+            )
+
+    def _clear_local_takeover(self):
+        self._takeover_request_id = None
+        self._takeover_initiator = None
+        self._takeover_local_generation = 0
+        self._reported_takeover_state = None
+        self._takeover_cancel_reason = None
+
+    async def _takeover_watch(self):
+        while self.connection is not None and self.connection.protocol.rpc_ready:
+            desired = self._takeover_desired
+            if self._takeover_request_id is None and desired is not None:
+                request_id, initiator = desired
+                try:
+                    result = await self._begin_local_takeover(request_id, initiator)
+                except Exception as error:  # Local boundary: fail closed without a route.
+                    logger.exception("Local remote-control begin failed")
+                    self._takeover_request_id = request_id
+                    self._takeover_local_generation = 0
+                    await self._report_takeover(
+                        "safe_stop", f"local_begin_{type(error).__name__}")
+                    self._takeover_desired = None
+                    self._clear_local_takeover()
+                    continue
+                generation = result.get("local_generation", 0)
+                if type(generation) is not int or generation < 0:
+                    generation = 0
+                if not result.get("accepted", False):
+                    self._takeover_request_id = request_id
+                    self._takeover_local_generation = generation
+                    await self._report_takeover(
+                        "safe_stop", result.get("reason", "local_rejected"))
+                    self._takeover_desired = None
+                    self._clear_local_takeover()
+                    continue
+                if generation <= 0:
+                    self._takeover_request_id = request_id
+                    self._takeover_local_generation = 0
+                    await self._report_takeover(
+                        "safe_stop", "invalid_local_generation")
+                    self._takeover_desired = None
+                    self._clear_local_takeover()
+                    continue
+                self._takeover_request_id = request_id
+                self._takeover_initiator = initiator
+                self._takeover_local_generation = generation
+                self._reported_takeover_state = None
+                state, reason = self._local_state(result)
+                if not await self._report_takeover(state, reason):
+                    await self._end_local_takeover("server_rejected_takeover")
+                    self._takeover_desired = None
+                    self._clear_local_takeover()
+            elif self._takeover_request_id is not None:
+                current_desired = (
+                    desired is not None and
+                    desired[0] == self._takeover_request_id)
+                if not current_desired:
+                    await self._end_local_takeover(
+                        self._takeover_cancel_reason or "takeover_cancelled")
+                    self._clear_local_takeover()
+                    continue
+                adapter = getattr(self.controller, "takeover", None)
+                active = (
+                    self.supervisor is not None
+                    and self.supervisor.state == ControlState.ACTIVE)
+                if adapter is not None:
+                    await asyncio.to_thread(
+                        adapter.lease,
+                        str(self._takeover_request_id),
+                        self._takeover_local_generation,
+                        active,
+                    )
+                    snapshot = await asyncio.to_thread(adapter.state)
+                    state, reason = self._local_state(snapshot)
+                else:
+                    state, reason = (
+                        ("remote_active", "") if active
+                        else ("remote_ready", ""))
+                if not await self._report_takeover(state, reason):
+                    await self._end_local_takeover("server_rejected_state")
+                    self._takeover_desired = None
+                    self._clear_local_takeover()
+            self._takeover_changed.clear()
+            try:
+                await asyncio.wait_for(
+                    self._takeover_changed.wait(), timeout=0.2)
+            except asyncio.TimeoutError:
+                pass
 
     def _datagram(self, generation, data):
         if generation is not self._generation or self.connection is None:
@@ -339,7 +528,10 @@ class VehicleControlClient:
                         feedback = asyncio.create_task(
                             self._feedback_watch(), name="vehicle-feedback"
                         )
-                        owned = (watch, closed, feedback)
+                        takeover = asyncio.create_task(
+                            self._takeover_watch(), name="vehicle-takeover"
+                        )
+                        owned = (watch, closed, feedback, takeover)
                         try:
                             self._status("registered")
                             done, _ = await asyncio.wait(
@@ -350,6 +542,15 @@ class VehicleControlClient:
                         finally:
                             self._generation = None
                             self._retire("control session ended", notify=False)
+                            self._takeover_desired = None
+                            self._takeover_cancel_reason = "connection_closed"
+                            try:
+                                await self._end_local_takeover(
+                                    "control_connection_closed")
+                            except Exception:
+                                logger.exception(
+                                    "Failed to end local takeover during disconnect")
+                            self._clear_local_takeover()
                             for task in owned:
                                 task.cancel()
                             await asyncio.gather(*owned, return_exceptions=True)

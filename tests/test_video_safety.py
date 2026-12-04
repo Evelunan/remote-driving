@@ -273,9 +273,14 @@ def test_live_gui_keeps_status_during_manual_control_and_video_lifecycle(
             last_frame = window.fb.get('front').id
             started = time.monotonic()
             control_button.click()
-            until(lambda: 'active' in states
-                  and acknowledgements and acknowledgements[-1].sampled_at >= started
-                  and acknowledgements[-1].throttle > 0 and acknowledgements[-1].brake == 0
+            until(lambda: client.state == 'waiting_neutral')
+            Device.axis = 128
+            until(lambda: 'active' in states and acknowledgements
+                  and acknowledgements[-1].sampled_at >= started
+                  and acknowledgements[-1].throttle == 0
+                  and acknowledgements[-1].brake == 0)
+            Device.axis = 64
+            until(lambda: acknowledgements[-1].throttle > 0
                   and window.fb.get('front').id > last_frame)
             assert client.armed and client.epoch is not None and client.epoch != epoch
             epoch = client.epoch
@@ -321,13 +326,13 @@ def test_live_gui_keeps_status_during_manual_control_and_video_lifecycle(
             assert not client.armed and control_button.text() == '停止控制'
             Device.axis = 128
             until(lambda: client.armed and client.epoch != epoch)
-            # A silent USB device pauses control. Cancelling the request while
-            # waiting must keep control off when the device starts reporting again.
+            # A silent USB device expires the active input and ends this takeover;
+            # fresh input must not auto-create a route.
             Device.reporting = False
-            until(lambda: client.state == 'waiting_input' and not client.armed)
-            until(control_button.isEnabled)
-            control_button.click()
-            until(lambda: control_button.text() == '开始控制' and not client.control_requested)
+            until(lambda: client.state == 'takeover_failed'
+                  and not client.armed and not client.control_requested)
+            until(lambda: control_button.isEnabled()
+                  and control_button.text() == '开始控制')
             Device.reporting = True
             resumed_at = time.monotonic()
             until(lambda: client.latest.sampled_at > resumed_at + 0.4)
@@ -387,13 +392,16 @@ async def test_manual_stop_before_vehicle_connects_cancels_future_commands(runti
         ) as vehicle:
             method, params = await asyncio.wait_for(events.get(), 3)
             assert method == "control_route"
-            _, epoch, _ = parse_control_route(params)
-            assert epoch is not None
+            _, epoch, _, request_id = parse_control_route(params)
+            assert epoch is None and request_id is None
             for seq in range(15):
-                vehicle.protocol.send_datagram(Packet(42, epoch, seq, 0, Window(seq.to_bytes(16, "big"))).encode())
+                vehicle.protocol.send_datagram(Packet(
+                    42, vehicle.status_stream, seq, 0,
+                    Window(seq.to_bytes(16, "big")),
+                ).encode())
                 await client.samples.put(ControlInput(0.5, 0, 0, time.monotonic(), time.time_ns() // 1_000_000))
                 await asyncio.sleep(0.02)
-            assert client.epoch == epoch and not client.control_requested
+            assert client.epoch is None and not client.control_requested
             assert not commands
     finally:
         driver.cancel()
@@ -438,8 +446,15 @@ async def test_frozen_primary_is_invalidated_before_its_blocked_capture_finishes
     try:
         await manager.start()
         waiting = asyncio.create_task(manager.wait())
+
+        async def wait_for_blocked_capture():
+            while not entered.is_set():
+                await asyncio.sleep(0.005)
+
+        await asyncio.wait_for(wait_for_blocked_capture(), 1)
+        invalidated.clear()  # Ignore a startup invalidation before capture entered.
         await asyncio.wait_for(invalidated.wait(), 1)
-        assert entered.is_set() and not release.is_set()
+        assert not release.is_set()
         assert not waiting.done()
         cleanup = asyncio.create_task(manager.stop())
         await asyncio.sleep(0.05)

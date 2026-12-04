@@ -48,8 +48,11 @@ from rd_driving.ui.widgets.multi_video_widget import (
 logger = get_logger(__name__)
 
 CONTROL_IN_PROGRESS = {
-    "starting", "retrying", "waiting_device", "waiting_input", "waiting_neutral",
-    "waiting_channel", "waiting_vehicle", "waiting_control_window", "channel_busy", "active",
+    "starting", "requesting_takeover", "takeover_requested", "remote_requested",
+    "stopping_navigation", "waiting_measured_stop", "releasing_ecu_owner",
+    "starting_remote", "waiting_route", "releasing_remote", "retrying",
+    "waiting_device", "waiting_input", "waiting_neutral", "waiting_channel",
+    "waiting_vehicle", "waiting_control_window", "channel_busy", "active",
 }
 
 

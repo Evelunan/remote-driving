@@ -151,7 +151,7 @@ class ControlSupervisor:
             self._state = ControlState.WAITING_NEUTRAL
 
     def begin_route(self, epoch: str) -> bool:
-        """Bind an idle authenticated route when the previous stop has finished."""
+        """Bind a new authenticated route and require its own neutral input."""
         with self._condition:
             if not epoch or epoch == self._epoch:
                 raise ValueError("direct control requires a new route epoch")
@@ -166,8 +166,8 @@ class ControlSupervisor:
                 return False
             self._epoch = epoch
             self._last_seq = self._deadline = None
-            self._state = ControlState.READY
-            self._reason = "waiting for a fresh command"
+            self._state = ControlState.WAITING_NEUTRAL
+            self._reason = "new route requires neutral input"
             return True
 
     def submit(

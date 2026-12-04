@@ -47,7 +47,8 @@ relay:
     key: tls/server-public.key # QUIC 服务端私钥，不能分发给客户端。
   idle_timeout_s: 10 # QUIC 连接空闲超时（秒）。
   register_timeout_s: 5 # 客户端完成认证/注册的等待时限（秒，最大 60）。
-  lease_ttl_s: 1 # 旧配置兼容字段；当前 direct-control/5 不使用租约。
+  takeover_timeout_s: 60 # 驾驶端申请到车辆本地就绪的最大等待时间（秒，最大 300）。
+  lease_ttl_s: 1 # 旧配置兼容字段；direct-control/6 的本地租约由 Car_jetson 管理。
   max_control_age_ms: 300 # 接受控制消息的最大年龄（毫秒）。
   max_clock_skew_ms: 50 # 控制/状态时间戳允许的时钟偏差（毫秒）。
   max_datagram_bytes: 1200 # QUIC 数据报上限（字节，最大 65536）。

@@ -54,6 +54,8 @@ motion:
   max_angular_radps: 2.0 # 当前 LAN 角速度限值（弧度/秒）；实车部署前须确认安全性。
 ros2:
   cmd_vel_topic: /cmd_vel_remote # 当前 LAN 远程驾驶速度指令话题。
+  takeover_enabled: true # 驾驶端申请后调用 Car_jetson 本地接管事务，READY 前不开放控制 epoch。
+  takeover_service_timeout_s: 3 # 单次本地接管服务调用等待时间（秒）。
 feedback:
   enabled: true # 沿用 LAN 配置，启用 ROS2 车辆状态反馈。
   topic: /vehicle_status # ROS2 底盘反馈绝对话题。

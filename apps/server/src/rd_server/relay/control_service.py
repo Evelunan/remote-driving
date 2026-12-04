@@ -72,12 +72,21 @@ class ControlRelayService:
         self.registry._binding(protocol)
         if method == "stop_control":
             return self.registry.stop_control(protocol, params)
+        if method == "request_takeover":
+            return self.registry.request_takeover(protocol, params)
+        if method == "cancel_takeover":
+            return self.registry.cancel_takeover(protocol, params)
+        if method == "report_takeover_state":
+            return self.registry.report_takeover_state(protocol, params)
         raise RpcError("unsupported_method")
 
     def _event(self, protocol, method, params):
-        if method != "stop_control":
+        if method not in {"stop_control", "report_takeover_state"}:
             raise RpcError("unsupported_event")
-        self.registry.stop_control(protocol, params)
+        if method == "stop_control":
+            self.registry.stop_control(protocol, params)
+        else:
+            self.registry.report_takeover_state(protocol, params)
 
     async def _maintain(self):
         while True:

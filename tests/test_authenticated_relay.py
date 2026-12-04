@@ -4,7 +4,7 @@ import ssl
 import time
 from contextlib import AsyncExitStack
 from dataclasses import replace
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from aioquic.asyncio import connect
@@ -132,6 +132,13 @@ async def test_real_authenticated_registration_direct_control_and_recovery(
                 await ws.send('{"type":"join","room":"video"}')
                 assert json.loads(await ws.recv())["type"] == "joined"
             vehicle_events, driver_events = asyncio.Queue(), asyncio.Queue()
+
+            async def next_event(events, wanted):
+                while True:
+                    method, params = await asyncio.wait_for(events.get(), 1)
+                    if method == wanted:
+                        return params
+
             vehicle = await client("vehicle", events=vehicle_events)
             method, offline = await asyncio.wait_for(vehicle_events.get(), 1)
             assert method == "control_route" and offline["epoch"] is None
@@ -144,6 +151,27 @@ async def test_real_authenticated_registration_direct_control_and_recovery(
                 await client("other")
             with pytest.raises(RpcError, match="unsupported_method"):
                 await driver.request("acquire", {})
+
+            request_id = uuid4()
+            requested = await driver.request(
+                "request_takeover", {"request_id": str(request_id)})
+            assert requested["state"] == "takeover_requested"
+            request = await next_event(vehicle_events, "takeover_requested")
+            assert request == {
+                "request_id": str(request_id), "initiator": "driving",
+            }
+            assert route["epoch"] is None and 42 not in relay.registry.routes
+            ready = await vehicle.request("report_takeover_state", {
+                "request_id": str(request_id),
+                "local_generation": 1,
+                "state": "remote_ready",
+                "reason": "",
+            })
+            assert ready == {"accepted": True, "route_issued": True}
+            route = await next_event(driver_events, "control_route")
+            vehicle_route = await next_event(vehicle_events, "control_route")
+            assert vehicle_route == route
+            assert route["request_id"] == str(request_id)
 
             vehicle_data, driver_data = asyncio.Queue(), asyncio.Queue()
             vehicle.datagram_handler = vehicle_data.put_nowait
@@ -162,17 +190,35 @@ async def test_real_authenticated_registration_direct_control_and_recovery(
             vehicle.send_datagram(result.encode())
             assert Packet.decode(await asyncio.wait_for(driver_data.get(), 1)) == result
 
-            driver.notify("stop_control", {"epoch": route["epoch"]})
-            _, current = await asyncio.wait_for(vehicle_events.get(), 1)
-            assert current["revision"] > route["revision"] and current["epoch"] != route["epoch"]
-            assert await asyncio.wait_for(driver_events.get(), 1) == ("control_route", current)
+            driver.notify("stop_control", {
+                "request_id": str(request_id), "epoch": route["epoch"],
+            })
+            current = await next_event(vehicle_events, "control_route")
+            assert current["revision"] > route["revision"] and current["epoch"] is None
+            assert await next_event(driver_events, "control_route") == current
             driver.close()
-            _, offline = await asyncio.wait_for(vehicle_events.get(), 1)
+            offline = await next_event(vehicle_events, "control_route")
             assert offline["epoch"] is None and offline["revision"] > current["revision"]
             other = await client("other", events=driver_events)
-            _, replacement = await asyncio.wait_for(driver_events.get(), 1)
-            assert replacement["epoch"] != current["epoch"] and replacement["revision"] > offline["revision"]
-            assert await other.request("stop_control", {"epoch": current["epoch"]}) == {"stopped": False}
+            standby = await next_event(driver_events, "control_route")
+            assert standby["epoch"] is None and standby["revision"] > offline["revision"]
+            replacement_id = uuid4()
+            await other.request(
+                "request_takeover", {"request_id": str(replacement_id)})
+            await next_event(vehicle_events, "takeover_requested")
+            assert await vehicle.request("report_takeover_state", {
+                "request_id": str(replacement_id),
+                "local_generation": 2,
+                "state": "remote_ready",
+                "reason": "",
+            }) == {"accepted": True, "route_issued": True}
+            replacement = await next_event(driver_events, "control_route")
+            await next_event(vehicle_events, "control_route")
+            assert replacement["epoch"] is not None
+            assert replacement["revision"] > standby["revision"]
+            assert await other.request("stop_control", {
+                "request_id": str(request_id), "epoch": route["epoch"],
+            }) == {"stopped": False}
             assert relay.registry.routes[42].epoch == UUID(replacement["epoch"])
         finally:
             await runtime.stop()
@@ -262,7 +308,7 @@ async def test_registered_quic_stays_connected_without_status_or_control(
             assert vehicle.protocol.rpc_ready and driver.protocol.rpc_ready
             assert set(relay.registry.bindings) == bindings
             assert clock_peers == bindings
-            assert 42 in relay.registry.routes
+            assert 42 not in relay.registry.routes
     finally:
         await runtime.stop()
     assert not [
@@ -330,15 +376,28 @@ async def test_signaling_restart_preserves_authenticated_control_route(runtime_f
                     network, CredentialSettings(token), ControlSettings(),
                     session=42, role=role, revision=CONTROL_REVISION,
                 ))
-                if role == "driving":
+                if role == "vehicle":
+                    vehicle = client.protocol
+                else:
                     driver = client.protocol
+            request_id = uuid4()
+            await driver.request(
+                "request_takeover", {"request_id": str(request_id)})
+            assert await vehicle.request("report_takeover_state", {
+                "request_id": str(request_id),
+                "local_generation": 1,
+                "state": "remote_ready",
+                "reason": "",
+            }) == {"accepted": True, "route_issued": True}
             epoch = relay.registry.routes[42].epoch
             first = signaling._server
             first.close()
             while signaling._server is first or not runtime.ready:
                 await asyncio.sleep(0.01)
             assert driver.rpc_ready and relay.registry.routes[42].epoch == epoch
-            assert await driver.request("stop_control", {"epoch": str(epoch)}) == {"stopped": True}
+            assert await driver.request("stop_control", {
+                "request_id": str(request_id), "epoch": str(epoch),
+            }) == {"stopped": True}
     finally:
         stop.set()
         await asyncio.wait_for(host, 3)

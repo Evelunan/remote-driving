@@ -4,13 +4,14 @@ import asyncio
 import time
 from collections import OrderedDict
 from dataclasses import replace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from rd_core.control import is_newer
 from rd_core.logging import SampledControlLog, get_logger
 from rd_core.samples import ControlInput
 from rd_core.settings import DrivingSettings
 from rd_core.wire import (
+    CONTROL_REVISION,
     Control,
     Execution,
     ExecutionStatus,
@@ -28,7 +29,7 @@ from rd_quic.framing import RpcError
 logger = get_logger(__name__)
 
 # Pin the contract implemented by this application even if only the transport is upgraded.
-DRIVING_CONTROL_REVISION = "direct-control/5"
+DRIVING_CONTROL_REVISION = CONTROL_REVISION
 
 
 class DrivingControlClient:
@@ -74,6 +75,11 @@ class DrivingControlClient:
         self.state = "idle"
         self._connection_status = (False, "")
         self.control_requested = False
+        self._takeover_request_id = None
+        self._takeover_sent = False
+        self._takeover_retry_at = 0.0
+        self._cancel_pending = None
+        self._local_generation = 0
         self._fresh_after = 0.0
         self._needs_recovery_neutral = False
         self._target_principal = None
@@ -110,10 +116,15 @@ class DrivingControlClient:
         if self.control_requested:
             return False
         self.control_requested = True
+        self._takeover_request_id = uuid4()
+        self._takeover_sent = False
+        self._takeover_retry_at = 0.0
+        self._cancel_pending = None
+        self._local_generation = 0
         self._target_principal = self._route_principal
-        self._needs_recovery_neutral = False
+        self._needs_recovery_neutral = True
         self._fresh_after = time.monotonic()
-        self._status("starting" if self.connection else "waiting_channel")
+        self._status("requesting_takeover" if self.connection else "waiting_channel")
         self._control_changed.set()
         return True
 
@@ -133,13 +144,20 @@ class DrivingControlClient:
         if self.connection is None:
             return
         epoch = self.epoch
+        request_id = self._takeover_request_id
         self._forget_stream()
-        if epoch is None or not self.connection.protocol.rpc_ready:
+        if (
+            epoch is None or request_id is None
+            or not self.connection.protocol.rpc_ready
+        ):
             return
         protocol = self.connection.protocol
         protocol.discard_pending_datagrams()
         try:
-            protocol.notify("stop_control", {"epoch": str(epoch)})
+            protocol.notify("stop_control", {
+                "request_id": str(request_id),
+                "epoch": str(epoch),
+            })
             self._stop_deadline = time.monotonic() + self.settings.network.register_timeout_s
         except (ConnectionError, RpcError):
             protocol.close(error_code=0x105, reason_phrase="stop_failed")
@@ -148,9 +166,16 @@ class DrivingControlClient:
         self._restart_requested = False
         if not self.control_requested:
             return False
+        request_id = self._takeover_request_id
+        if self.epoch is None and self._takeover_sent and request_id is not None:
+            self._cancel_pending = request_id
         self.control_requested = self._needs_recovery_neutral = False
         self._target_principal = None
         self._stop_stream()
+        self._takeover_request_id = None
+        self._takeover_sent = False
+        self._takeover_retry_at = 0.0
+        self._local_generation = 0
         self._status("idle")
         self._control_changed.set()
         return True
@@ -174,6 +199,10 @@ class DrivingControlClient:
         self._feedback_requests.clear()
         self._stop_deadline = None
         if self.control_requested:
+            self._takeover_request_id = uuid4()
+            self._takeover_sent = False
+            self._takeover_retry_at = 0.0
+            self._needs_recovery_neutral = True
             self._status("waiting_channel")
         self._report_connection(False, "disconnected")
         self._control_changed.set()
@@ -181,10 +210,58 @@ class DrivingControlClient:
     def _event(self, generation, method, params):
         if generation is not self._generation:
             return
+        if method == "takeover_state":
+            if set(params) != {
+                "request_id", "local_generation", "state", "reason"
+            }:
+                raise RpcError("invalid_takeover_state")
+            try:
+                request_id = UUID(params["request_id"])
+            except (ValueError, TypeError):
+                raise RpcError("invalid_takeover_state") from None
+            if request_id != self._takeover_request_id:
+                return
+            generation = params["local_generation"]
+            state, reason = params["state"], params["reason"]
+            if (
+                type(generation) is not int or generation < 0
+                or not isinstance(state, str)
+                or not isinstance(reason, str)
+            ):
+                raise RpcError("invalid_takeover_state")
+            self._local_generation = generation
+            if (
+                state == "cancelled"
+                and reason == "peer_disconnected"
+                and self.control_requested
+            ):
+                self._takeover_request_id = uuid4()
+                self._takeover_sent = False
+                self._takeover_retry_at = 0.0
+                self._local_generation = 0
+                self._needs_recovery_neutral = True
+                self._fresh_after = time.monotonic()
+                self._status(
+                    "waiting_vehicle" if self.connection else "waiting_channel")
+            elif state in {"safe_stop", "cancelled", "idle"}:
+                was_requested = self.control_requested
+                self.control_requested = False
+                self._takeover_sent = False
+                self._takeover_retry_at = 0.0
+                self._takeover_request_id = None
+                self._local_generation = 0
+                if was_requested:
+                    self._status("takeover_failed", reason or state)
+            elif state == "remote_ready":
+                self._status("waiting_route")
+            elif state not in {"remote_active", "idle"}:
+                self._status(state, reason)
+            self._control_changed.set()
+            return
         if method != "control_route":
             raise RpcError("unexpected_control_event")
         try:
-            revision, epoch, principal = parse_control_route(params)
+            revision, epoch, principal, request_id = parse_control_route(params)
         except ValueError:
             raise RpcError("invalid_control_route") from None
         if revision <= self._route_revision:
@@ -195,6 +272,14 @@ class DrivingControlClient:
             self._needs_recovery_neutral = True
         self._forget_stream()
         self.epoch, self._route_principal = epoch, principal
+        if principal is not None:
+            self._takeover_retry_at = 0.0
+        if epoch is not None and request_id != self._takeover_request_id:
+            self.epoch = None
+            raise RpcError("unexpected_takeover_route")
+        if epoch is not None:
+            self._needs_recovery_neutral = True
+            self._fresh_after = time.monotonic()
         if self.control_requested and principal is not None:
             if self._target_principal not in (None, principal):
                 self.control_requested = False
@@ -398,7 +483,44 @@ class DrivingControlClient:
             if self._stop_deadline is not None and now >= self._stop_deadline:
                 protocol.close(error_code=0x105, reason_phrase="stop_unconfirmed")
                 return
-            if self.control_requested:
+            if self._cancel_pending is not None:
+                pending, self._cancel_pending = self._cancel_pending, None
+                try:
+                    await protocol.request(
+                        "cancel_takeover", {"request_id": str(pending)})
+                except (ConnectionError, RpcError):
+                    protocol.close(
+                        error_code=0x105, reason_phrase="takeover_cancel_failed")
+                    return
+            if (
+                self.control_requested
+                and not self._takeover_sent
+                and now >= self._takeover_retry_at
+            ):
+                request_id = self._takeover_request_id
+                if request_id is None:
+                    self.control_requested = False
+                    self._status("takeover_failed", "missing_request_id")
+                    continue
+                try:
+                    await protocol.request(
+                        "request_takeover", {"request_id": str(request_id)})
+                except RpcError as error:
+                    if error.code == "vehicle_offline":
+                        self._takeover_retry_at = now + max(
+                            0.25, self.settings.network.reconnect_delay_s)
+                        self._status("waiting_vehicle")
+                    else:
+                        self.control_requested = False
+                        self._takeover_request_id = None
+                        self._status("takeover_failed", error.code)
+                else:
+                    self._takeover_sent = True
+                    if self.epoch is None and self.state in {
+                        "requesting_takeover", "waiting_vehicle"
+                    }:
+                        self._status("takeover_requested")
+            if self.control_requested and self.epoch is not None:
                 self._send_latest(now)
             elif self._stop_deadline is None:
                 self._control_changed.clear()

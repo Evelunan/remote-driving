@@ -8,7 +8,9 @@ room: "1234"
 components: [control, media]
 controller: ros2
 ros2:
-  cmd_vel_topic: /cmd_vel
+  cmd_vel_topic: /cmd_vel_remote
+  takeover_enabled: true
+  takeover_service_timeout_s: 3
 feedback:
   enabled: true
   topic: /vehicle_status

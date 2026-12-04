@@ -54,6 +54,12 @@ motion:
   max_angular_radps: 2.0 # 角速度限值（弧度/秒）；必须结合车辆实测安全限值调整。
 ros2:
   cmd_vel_topic: /cmd_vel # controller=ros2 时发布速度指令的绝对 ROS 话题。
+  takeover_enabled: false # Car_jetson 接管接口联调完成后才启用；启用时必须同时打开 feedback。
+  takeover_service_timeout_s: 3 # 单次调用本地 Begin/End/State 服务的等待时间（秒）。
+  begin_remote_control_service: /process_manager/begin_remote_control
+  end_remote_control_service: /process_manager/end_remote_control
+  get_remote_control_state_service: /process_manager/get_remote_control_state
+  remote_control_lease_topic: /process_manager/remote_control_lease
 feedback:
   enabled: false # 是否启用 ROS2 车辆状态反馈；启用需配置 ROS topic 和 wheel_speed_unit。
   topic: /vehicle_status # ROS2 底盘反馈绝对话题。

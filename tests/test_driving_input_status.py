@@ -10,6 +10,18 @@ from rd_core.wire import Execution, ExecutionStatus, Packet, Window
 from rd_driving.app.input_service import DrivingInputService
 
 
+def issue_route(client, epoch=None, revision=1):
+    epoch = epoch or uuid4()
+    assert client._takeover_request_id is not None
+    client._event(client._generation, "control_route", {
+        "revision": revision,
+        "epoch": str(epoch),
+        "vehicle_principal": "vehicle",
+        "request_id": str(client._takeover_request_id),
+    })
+    return epoch
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "sample_kind,usb_online,expected",
@@ -24,12 +36,10 @@ async def test_wait_reason_matches_device_and_sample(sample_kind, usb_online, ex
     service._usb_status(usb_online, "已连接" if usb_online else "未连接")
     client = service.client
     client.connection = SimpleNamespace(protocol=SimpleNamespace(rpc_ready=True), max_control_age_ms=300)
-    client._event(client._generation, "control_route", {
-        "revision": 1, "epoch": str(uuid4()), "vehicle_principal": "vehicle",
-    })
-    now = time.monotonic()
     assert service.request_start_control()
-    assert statuses[-1] == "starting"
+    assert statuses[-1] == "requesting_takeover"
+    issue_route(client)
+    now = time.monotonic()
     if sample_kind != "missing":
         await asyncio.sleep(0.02)
         client.latest = ControlInput(0.5, 0, 0,
@@ -47,7 +57,7 @@ async def test_wait_reason_matches_device_and_sample(sample_kind, usb_online, ex
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("axes", [(0, 1, 0), (0.5, 0, 0), (0, 0, -0.5)])
-async def test_first_fresh_input_sends_immediately_and_only_real_ack_confirms(axes):
+async def test_new_route_requires_neutral_and_only_real_ack_confirms(axes):
     sent, confirmations, events = [], [], []
     service = DrivingInputService(DrivingSettings(session=42),
                                   on_execution=lambda *args: confirmations.append(args))
@@ -56,49 +66,49 @@ async def test_first_fresh_input_sends_immediately_and_only_real_ack_confirms(ax
     protocol = SimpleNamespace(rpc_ready=True, send_datagram=sent.append,
                                discard_pending_datagrams=lambda: None,
                                notify=lambda *event: events.append(event))
-    # A route event can precede the registration response. Collect windows while idle.
-    client._event(client._generation, "control_route", {
-        "revision": 1, "epoch": str(epoch), "vehicle_principal": "vehicle",
-    })
     client.connection = SimpleNamespace(protocol=protocol, max_control_age_ms=300)
+    assert service.request_start_control()
+    first_request_id = client._takeover_request_id
+    issue_route(client, epoch)
     client._datagram(client._generation, Packet(42, epoch, 0, 0, Window(b"w" * 16)).encode())
     client.latest = ControlInput(0.8, 0, 0, time.monotonic(), time.time_ns() // 1_000_000)
-    assert service.request_start_control()
     client._send_latest(time.monotonic())
     assert sent == []
     await asyncio.sleep(0.02)
-    client.latest = ControlInput(*axes, time.monotonic(), time.time_ns() // 1_000_000)
+    client.latest = ControlInput(0, 0, 0, time.monotonic(), time.time_ns() // 1_000_000)
     client._send_latest(time.monotonic())
     first = Packet.decode(sent[0])
-    assert (first.payload.throttle, first.payload.brake, first.payload.steering) == axes
+    assert (first.payload.throttle, first.payload.brake, first.payload.steering) == (0, 0, 0)
     assert client.state == "active" and not client.armed and not confirmations
     await asyncio.sleep(0.02)
-    client.latest = ControlInput(-0.25, 0, 0.75, time.monotonic(), time.time_ns() // 1_000_000)
+    client.latest = ControlInput(*axes, time.monotonic(), time.time_ns() // 1_000_000)
     client._send_latest(time.monotonic())
-    assert Packet.decode(sent[1]).payload.throttle == -0.25 and not confirmations
+    second = Packet.decode(sent[1]).payload
+    assert (second.throttle, second.brake, second.steering) == axes
+    assert not confirmations
     ack = Packet(42, epoch, first.seq, first.source_time_ms, Execution(ExecutionStatus.EXECUTED, 0))
     client._datagram(client._generation, ack.encode())
     assert client.armed and len(confirmations) == 1 and not events
     assert service.request_stop_control()
-    assert events == [("stop_control", {"epoch": str(epoch)})] and not client.armed
+    assert events == [("stop_control", {
+        "request_id": str(first_request_id), "epoch": str(epoch),
+    })] and not client.armed
     client._datagram(client._generation, ack.encode())
     assert len(confirmations) == 1 and client.state == "idle"
 
 
 @pytest.mark.asyncio
-async def test_stop_before_registration_reply_keeps_pair_without_replaying_input():
+async def test_stop_before_route_then_new_request_does_not_replay_input():
     sent = []
     client = DrivingInputService(DrivingSettings(session=42)).client
     epoch = uuid4()
-    client._event(client._generation, "control_route", {
-        "revision": 1, "epoch": str(epoch), "vehicle_principal": "vehicle",
-    })
     assert client.request_start_control() and client.request_stop_control()
     client.connection = SimpleNamespace(protocol=SimpleNamespace(rpc_ready=True, send_datagram=sent.append),
                                         max_control_age_ms=300)
-    client._datagram(client._generation, Packet(42, epoch, 0, 0, Window(b"w" * 16)).encode())
     client.latest = ControlInput(0.4, 0, 0, time.monotonic(), 1)
     assert client.request_start_control()
+    issue_route(client, epoch)
+    client._datagram(client._generation, Packet(42, epoch, 0, 0, Window(b"w" * 16)).encode())
     client._send_latest(time.monotonic())
     assert not sent
     await asyncio.sleep(0.02)
@@ -114,23 +124,19 @@ async def test_recovery_forwards_brake_without_replaying_held_motion_axes():
     client.connection = SimpleNamespace(protocol=SimpleNamespace(rpc_ready=True, send_datagram=sent.append),
                                         max_control_age_ms=300)
     assert client.request_start_control()
-    for revision in (1, 2):
-        epoch = uuid4()
-        client._event(client._generation, "control_route", {
-            "revision": revision, "epoch": str(epoch), "vehicle_principal": "vehicle",
-        })
-        client._datagram(client._generation, Packet(42, epoch, 0, 0, Window(b"w" * 16)).encode())
-        await asyncio.sleep(0.02)
-        client.latest = ControlInput(0.5, 0, 0.25, time.monotonic(), revision)
-        client._send_latest(time.monotonic())
-    assert len(sent) == 1 and client.state == "waiting_neutral"
+    epoch = issue_route(client)
+    client._datagram(client._generation, Packet(42, epoch, 0, 0, Window(b"w" * 16)).encode())
+    await asyncio.sleep(0.02)
+    client.latest = ControlInput(0.5, 0, 0.25, time.monotonic(), 1)
+    client._send_latest(time.monotonic())
+    assert not sent and client.state == "waiting_neutral"
     client.latest = ControlInput(0.5, 1, 0.25, time.monotonic(), 3)
     client._send_latest(time.monotonic())
     brake = Packet.decode(sent[-1]).payload
     assert (brake.throttle, brake.brake, brake.steering) == (0, 1, 0)
     client.latest = ControlInput(0.5, 0, 0.25, time.monotonic(), 4)
     client._send_latest(time.monotonic())
-    assert len(sent) == 2 and client.state == "waiting_neutral"
+    assert len(sent) == 1 and client.state == "waiting_neutral"
 
 
 def test_input_status_text_and_online_indicator(legacy_python):
@@ -150,6 +156,13 @@ def test_input_status_text_and_online_indicator(legacy_python):
         bridge.control_status_changed.connect(lambda *args: control.append(args))
         worker._connection_status(True, 'registered')
         for state, text in [
+            ('requesting_takeover', '正在申请车辆控制权'),
+            ('takeover_requested', '车辆已收到接管请求'),
+            ('stopping_navigation', '车辆正在停止导航控制'),
+            ('waiting_measured_stop', '等待车辆确认静止'),
+            ('releasing_ecu_owner', '车辆正在释放底盘控制权'),
+            ('starting_remote', '车辆正在启动远控链路'),
+            ('waiting_route', '车辆已就绪，等待控制通道'),
             ('waiting_device', '等待控制设备'),
             ('waiting_input', '等待设备输入'),
             ('waiting_neutral', '请将控制输入归零'),

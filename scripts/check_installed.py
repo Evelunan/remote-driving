@@ -23,7 +23,6 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
-
 from rd_core.async_compat import async_timeout
 
 
@@ -110,8 +109,8 @@ async def check_standby_connection(network):
     ):
         method, params = await asyncio.wait_for(events.get(), 3)
         assert method == "control_route"
-        _, epoch, vehicle = parse_control_route(params)
-        assert epoch is None and vehicle is None
+        _, epoch, vehicle, request_id = parse_control_route(params)
+        assert epoch is None and vehicle is None and request_id is None
 
 
 async def check_server(config, cert):

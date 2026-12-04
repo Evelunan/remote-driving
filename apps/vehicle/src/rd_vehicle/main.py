@@ -42,6 +42,10 @@ def check_config(settings):
                 from rd_vehicle.infrastructure.controller.ros2_vehicle_feedback import (
                     RosVehicleStatusSource,  # noqa: F401
                 )
+            if settings.ros2.takeover_enabled:
+                from rd_vehicle.infrastructure.controller.ros2_remote_control import (
+                    RosRemoteControlClient,  # noqa: F401
+                )
         elif settings.controller == "serial":
             if (
                 max(settings.motion.max_linear_mps, settings.motion.max_angular_radps)
@@ -85,6 +89,7 @@ def _create_controller(settings):
                 max_angular=settings.motion.max_angular_radps,
                 cmd_vel_topic=settings.ros2.cmd_vel_topic,
                 feedback=settings.feedback,
+                ros2=settings.ros2,
             )
         case _:
             raise ValueError("unknown controller")

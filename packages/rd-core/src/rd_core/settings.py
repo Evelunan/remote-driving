@@ -132,7 +132,8 @@ class RelaySettings:
     tls: TLSSettings = field(default_factory=TLSSettings)
     idle_timeout_s: float = 10.0
     register_timeout_s: float = 5.0
-    lease_ttl_s: float = 1.0  # Accepted for older configuration files; v4 has no leases.
+    takeover_timeout_s: float = 60.0
+    lease_ttl_s: float = 1.0  # Legacy network field; local takeover leases live in Car_jetson.
     max_control_age_ms: int = 300
     max_clock_skew_ms: int = 50
     max_datagram_bytes: int = 1200
@@ -143,6 +144,7 @@ class RelaySettings:
         _positive(
             idle_timeout_s=self.idle_timeout_s,
             register_timeout_s=self.register_timeout_s,
+            takeover_timeout_s=self.takeover_timeout_s,
             lease_ttl_s=self.lease_ttl_s,
             max_control_age_ms=self.max_control_age_ms,
             max_datagram_bytes=self.max_datagram_bytes,
@@ -154,6 +156,8 @@ class RelaySettings:
             raise ValueError("protocol buffer limits are too large")
         if self.register_timeout_s > 60:
             raise ValueError("register_timeout_s must not exceed 60")
+        if self.takeover_timeout_s > 300:
+            raise ValueError("takeover_timeout_s must not exceed 300")
 
 
 @dataclass(frozen=True)
@@ -444,9 +448,21 @@ class VehicleFeedbackSettings:
 @dataclass(frozen=True)
 class Ros2Settings:
     cmd_vel_topic: str = "/cmd_vel"
+    takeover_enabled: bool = False
+    takeover_service_timeout_s: float = 3.0
+    begin_remote_control_service: str = "/process_manager/begin_remote_control"
+    end_remote_control_service: str = "/process_manager/end_remote_control"
+    get_remote_control_state_service: str = "/process_manager/get_remote_control_state"
+    remote_control_lease_topic: str = "/process_manager/remote_control_lease"
 
     def __post_init__(self):
         _absolute_ros_topic(self.cmd_vel_topic, field_name="cmd_vel_topic")
+        _positive(takeover_service_timeout_s=self.takeover_service_timeout_s)
+        for name in (
+            "begin_remote_control_service", "end_remote_control_service",
+            "get_remote_control_state_service", "remote_control_lease_topic",
+        ):
+            _absolute_ros_topic(getattr(self, name), field_name=name)
 
 
 @dataclass(frozen=True)
@@ -474,6 +490,12 @@ class VehicleSettings:
 
     def validate(self):
         validate_client(self)
+        if self.ros2.takeover_enabled and (
+            self.controller != "ros2" or not self.feedback.enabled
+        ):
+            raise ValueError(
+                "ROS takeover requires the ros2 controller and vehicle feedback"
+            )
         if self.encoder_workers is not None and (
             type(self.encoder_workers) is not int or not 1 <= self.encoder_workers <= 32
         ):

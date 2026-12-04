@@ -1,7 +1,7 @@
 import time
 from dataclasses import replace
 from types import SimpleNamespace
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from rd_core.auth import AuthProvider
@@ -100,10 +100,28 @@ def execution(packet, status=ExecutionStatus.EXECUTED):
     return replace(packet, payload=Execution(status, packet.source_time_ms + 1))
 
 
+def activate(registry, peers, *, driver="driver", generation=1):
+    request_id = uuid4()
+    result = registry.request_takeover(
+        peers[driver], {"request_id": str(request_id)})
+    assert result["state"] == "takeover_requested"
+    assert 42 not in registry.routes
+    result = registry.report_takeover_state(peers["vehicle"], {
+        "request_id": str(request_id),
+        "local_generation": generation,
+        "state": "remote_ready",
+        "reason": "",
+    })
+    assert result == {"accepted": True, "route_issued": True}
+    route = registry.routes[42]
+    assert route.request_id == request_id
+    return route
+
+
 @pytest.mark.parametrize(
     "revision", [
         "vehicle-window/1", "video-bound/1", "vehicle-status/1", "vehicle-status/2",
-        "vehicle-status/3", "direct-control/4",
+        "vehicle-status/3", "direct-control/4", "direct-control/5",
     ],
 )
 def test_old_revision_requires_coordinated_upgrade(setup, revision):
@@ -179,7 +197,7 @@ def test_chassis_feedback_reaches_driver_before_during_and_after_control(setup, 
     receive_feedback(request_id, 0)
     assert not vehicle._publish_feedback(request_id)
 
-    route = registry.routes[42]
+    route = activate(registry, peers)
     assert registry.route(vehicle_peer, Packet(42, route.epoch, 0, 0, Window(bytes(16))).encode())
     assert registry.route(driver_peer, control(route, clock, throttle=0.25).encode())
     source.sample = replace(
@@ -188,7 +206,9 @@ def test_chassis_feedback_reaches_driver_before_during_and_after_control(setup, 
     receive_feedback(request_feedback(1), 1)
     assert registry.routes[42] is route
     request_id = request_feedback(2)
-    assert registry.stop_control(driver_peer, {"epoch": str(route.epoch)}) == {"stopped": True}
+    assert registry.stop_control(driver_peer, {
+        "request_id": str(route.request_id), "epoch": str(route.epoch),
+    }) == {"stopped": True}
     source.sample = replace(
         source.sample, source_time_ms=timestamp + 250, received_at=vehicle_clock.monotonic(), revision=3,
     )
@@ -200,10 +220,28 @@ def test_chassis_feedback_reaches_driver_before_during_and_after_control(setup, 
     assert not vehicle._publish_feedback(request_feedback(3))
 
 
+def test_vehicle_can_reject_takeover_before_allocating_local_generation(setup):
+    registry, peers, _, _ = setup
+    request_id = uuid4()
+    registry.request_takeover(
+        peers["driver"], {"request_id": str(request_id)})
+
+    assert registry.report_takeover_state(peers["vehicle"], {
+        "request_id": str(request_id),
+        "local_generation": 0,
+        "state": "safe_stop",
+        "reason": "local_service_unavailable",
+    }) == {"accepted": True, "route_issued": False}
+    assert 42 not in registry.routes and 42 not in registry.takeovers
+    method, state = peers["driver"].events[-1]
+    assert method == "takeover_state"
+    assert state["state"] == "safe_stop"
+
+
 def test_status_route_only_accepts_current_matched_requests_and_replies(setup):
     registry, peers, clock, _ = setup
     vehicle, driver, other = (peers[name] for name in ("vehicle", "driver", "other"))
-    route = registry.routes[42]
+    route = activate(registry, peers)
     driver_stream = registry.bindings[driver].status_stream
     vehicle_stream = registry.bindings[vehicle].status_stream
     request_id = b"a" * 16
@@ -374,7 +412,7 @@ def test_registration_checks_identity_role_scope_and_exclusive_connections(setup
 def test_disconnect_and_late_stop_cannot_change_replacement_route(setup):
     registry, peers, _, tokens = setup
     driver, vehicle = peers["driver"], peers["vehicle"]
-    first = registry.routes[42]
+    first = activate(registry, peers)
     assert driver.events[-1] == vehicle.events[-1]
     method, initial = driver.events[-1]
     assert method == "control_route" and initial["epoch"] == str(first.epoch)
@@ -382,20 +420,29 @@ def test_disconnect_and_late_stop_cannot_change_replacement_route(setup):
 
     registry.unregister(driver)
     assert 42 not in registry.routes
-    offline = vehicle.events[-1][1]
+    offline = next(
+        params for method, params in reversed(vehicle.events)
+        if method == "control_route")
     assert offline["revision"] > initial["revision"]
-    assert offline["epoch"] is None and offline["vehicle_principal"] is None
+    assert offline["epoch"] is None
+    assert offline["vehicle_principal"] == "vehicle"
     assert vehicle.discarded == driver.discarded == 1
 
     registry.register(peers["other"], {
         "token": tokens["OTHER"], "role": "driving", "session": 42, "revision": CONTROL_REVISION,
     })
-    replacement = registry.routes[42]
+    assert 42 not in registry.routes
+    replacement = activate(registry, peers, driver="other", generation=2)
     assert replacement.driver is peers["other"] and replacement.epoch != first.epoch
     assert vehicle.events[-1][1]["revision"] > offline["revision"]
-    assert registry.stop_control(peers["other"], {"epoch": str(first.epoch)}) == {"stopped": False}
+    assert registry.stop_control(peers["other"], {
+        "request_id": str(first.request_id), "epoch": str(first.epoch),
+    }) == {"stopped": False}
     with pytest.raises(RpcError, match="registration_required"):
-        registry.stop_control(driver, {"epoch": str(replacement.epoch)})
+        registry.stop_control(driver, {
+            "request_id": str(replacement.request_id),
+            "epoch": str(replacement.epoch),
+        })
     registry.unregister(driver)
     assert registry.routes[42] is replacement
 
@@ -403,18 +450,24 @@ def test_disconnect_and_late_stop_cannot_change_replacement_route(setup):
 def test_notification_failure_does_not_leave_a_usable_route(setup):
     registry, peers, clock, _ = setup
     driver, vehicle = peers["driver"], peers["vehicle"]
-    old = registry.routes[42]
+    old = activate(registry, peers)
     vehicle.closed = True  # Cannot deliver a rotation to the vehicle.
-    assert registry.stop_control(driver, {"epoch": str(old.epoch)}) == {"stopped": True}
+    assert registry.stop_control(driver, {
+        "request_id": str(old.request_id), "epoch": str(old.epoch),
+    }) == {"stopped": True}
     assert 42 not in registry.routes and vehicle not in registry.bindings
-    latest = max((params for _, params in driver.events), key=lambda p: p["revision"])
+    latest = max(
+        (params for method, params in driver.events
+         if method == "control_route"),
+        key=lambda p: p["revision"],
+    )
     assert latest["epoch"] is None
     assert not registry.route(driver, control(old, clock).encode())
 
 
 def test_first_brake_and_following_motion_do_not_wait_for_execution_ack(setup):
     registry, peers, clock, _ = setup
-    route = registry.routes[42]
+    route = activate(registry, peers)
     driver, vehicle = peers["driver"], peers["vehicle"]
     assert registry.route(vehicle, Packet(42, route.epoch, 0, 0, Window(bytes(16))).encode())
     first = control(route, clock)
@@ -434,7 +487,7 @@ def test_first_brake_and_following_motion_do_not_wait_for_execution_ack(setup):
 
 def test_sequences_timestamps_and_window_expiry_remain_independent_of_connection(setup):
     registry, peers, clock, _ = setup
-    route = registry.routes[42]
+    route = activate(registry, peers)
     driver, vehicle = peers["driver"], peers["vehicle"]
     assert registry.route(vehicle, Packet(42, route.epoch, 0, 0, Window(bytes(16))).encode())
     packet = control(route, clock, seq=0xFFFFFFFF, throttle=0.5)
@@ -467,22 +520,27 @@ def test_sequences_timestamps_and_window_expiry_remain_independent_of_connection
 
 def test_stop_discards_old_packets_and_rejects_other_sessions(setup):
     registry, peers, clock, _ = setup
-    old = registry.routes[42]
+    old = activate(registry, peers)
     driver, vehicle = peers["driver"], peers["vehicle"]
-    assert registry.stop_control(peers["outside"], {"epoch": str(old.epoch)}) == {"stopped": False}
+    assert registry.stop_control(peers["outside"], {
+        "request_id": str(old.request_id), "epoch": str(old.epoch),
+    }) == {"stopped": False}
     assert registry.route(vehicle, Packet(42, old.epoch, 0, 0, Window(bytes(16))).encode())
     assert registry.route(driver, control(old, clock).encode())
     assert registry.route(vehicle, execution(control(old, clock), ExecutionStatus.REJECTED).encode())
     assert driver.datagrams[-1].payload.status is ExecutionStatus.REJECTED
-    assert registry.stop_control(driver, {"epoch": str(old.epoch)}) == {"stopped": True}
-    current = registry.routes[42]
-    assert current.epoch != old.epoch
+    assert registry.stop_control(driver, {
+        "request_id": str(old.request_id), "epoch": str(old.epoch),
+    }) == {"stopped": True}
+    assert 42 not in registry.routes
     assert driver.discarded == vehicle.discarded == 1
     assert not registry.route(driver, control(old, clock, seq=1).encode())
-    assert not registry.route(driver, control(current, clock, seq=1).encode())
     assert not registry.route(vehicle, execution(control(old, clock)).encode())
-    assert registry.stop_control(vehicle, {"epoch": str(old.epoch)}) == {"stopped": False}
-    assert registry.routes[42] is current
+    assert registry.stop_control(vehicle, {
+        "request_id": str(old.request_id), "epoch": str(old.epoch),
+    }) == {"stopped": False}
+    current = activate(registry, peers, generation=2)
+    assert current.epoch != old.epoch
 
 
 def test_expired_identity_disconnects_and_invalidates_route(setup):
@@ -500,7 +558,7 @@ def test_expired_identity_disconnects_and_invalidates_route(setup):
 
 def test_expired_destination_is_not_forwarded_to_before_maintenance(setup):
     registry, peers, clock, _ = setup
-    route = registry.routes[42]
+    route = activate(registry, peers)
     driver, vehicle = peers["driver"], peers["vehicle"]
     assert registry.route(vehicle, Packet(42, route.epoch, 0, 0, Window(bytes(16))).encode())
     binding = registry.bindings[vehicle]

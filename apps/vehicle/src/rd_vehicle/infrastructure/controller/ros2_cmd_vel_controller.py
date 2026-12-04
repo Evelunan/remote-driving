@@ -18,6 +18,7 @@ class RCLpyCmdVelController(IController):
         *,
         cmd_vel_topic="/cmd_vel",
         feedback=None,
+        ros2=None,
     ):
         target_velocity(0, 0, 0, max_linear, max_angular)
         self._owns_context = not rclpy.ok()
@@ -29,16 +30,21 @@ class RCLpyCmdVelController(IController):
         self.node = Node("cmd_vel_publisher")
         self.publisher = self.node.create_publisher(Twist, cmd_vel_topic, 10)
         self.feedback = None
-        if feedback is not None and feedback.enabled:
-            try:
+        self.takeover = None
+        try:
+            if ros2 is not None and ros2.takeover_enabled:
+                from .ros2_remote_control import RosRemoteControlClient
+
+                self.takeover = RosRemoteControlClient(self.node, ros2)
+            if feedback is not None and feedback.enabled:
                 from .ros2_vehicle_feedback import RosVehicleStatusSource
 
                 self.feedback = RosVehicleStatusSource(self.node, feedback)
-            except Exception:
-                self.node.destroy_node()
-                if self._owns_context and rclpy.ok():
-                    rclpy.shutdown()
-                raise
+        except Exception:
+            self.node.destroy_node()
+            if self._owns_context and rclpy.ok():
+                rclpy.shutdown()
+            raise
         logger.info("CmdVel controller initialized: topic=%s", cmd_vel_topic)
 
     def send_command(self, throttle, brake, steering):

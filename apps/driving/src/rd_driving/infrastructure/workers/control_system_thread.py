@@ -17,6 +17,16 @@ STATUS_TEXT = {
     "registered": "已认证",
     "idle": "未开始",
     "starting": "准备发送",
+    "requesting_takeover": "正在申请车辆控制权",
+    "takeover_requested": "车辆已收到接管请求",
+    "remote_requested": "车辆正在准备接管",
+    "stopping_navigation": "车辆正在停止导航控制",
+    "waiting_measured_stop": "等待车辆确认静止",
+    "releasing_ecu_owner": "车辆正在释放底盘控制权",
+    "starting_remote": "车辆正在启动远控链路",
+    "waiting_route": "车辆已就绪，等待控制通道",
+    "releasing_remote": "车辆正在释放远控",
+    "takeover_failed": "车辆接管失败",
     "retrying": "等待自动恢复控制",
     "waiting_channel": "等待数据通道",
     "waiting_vehicle": "等待车端连接",
@@ -56,6 +66,8 @@ class ControlSystemThread(QThread):
                 "execution_failed": "车端执行失败",
                 "protocol_upgrade_required": "控制协议不兼容",
             }.get(detail, text)
+        elif state == "takeover_failed" and detail:
+            text = f"车辆接管失败：{detail}"
         self._safe_emit("control_status_changed", state, text)
         if state == "active" and detail:
             self._safe_emit("control_target_changed", detail)

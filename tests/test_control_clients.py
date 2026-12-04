@@ -99,9 +99,8 @@ async def test_real_feedback_transport_with_unsynchronized_clocks_and_control_sw
         assert reports[-1][1] <= source.sample.received_at + remaining_s
         assert reports[-1][0].epoch == packet.epoch
 
-        control_epoch = driver.epoch
         assert driver.request_stop_control()
-        await until(lambda: driver.epoch not in (None, control_epoch) and driver.epoch == vehicle.epoch)
+        await until(lambda: driver.epoch is None and vehicle.epoch is None)
         assert not driver.control_requested and not driver.armed
         source.sample = FeedbackSample(status, vehicle_clock.time_ns() // 1_000_000,
                                        time.monotonic(), 4)
@@ -247,8 +246,13 @@ async def test_real_clients_execute_configured_targets_expire_input_and_rearm_af
         assert not driver.armed
         inputs.enabled = True
         await asyncio.sleep(0.3)
-        assert not driver.armed and controller.commands[-1] == (0, 0)
+        assert (
+            not driver.armed
+            and not driver.control_requested
+            and controller.commands[-1] == (0, 0)
+        )
         inputs.throttle = inputs.steering = 0
+        assert driver.request_start_control()
         await until(lambda: driver.armed)
         assert driver.epoch != old_epoch
         tasks[-1].cancel()
@@ -349,25 +353,22 @@ async def test_reconnect_respects_control_intent_and_requires_new_neutral(
 
 
 @pytest.mark.asyncio
-async def test_automatic_recovery_ignores_stale_routes_and_stops_on_target_change(client_settings):
-    from uuid import uuid4
-
+async def test_pending_request_ignores_stale_routes_and_stops_on_target_change(client_settings):
     _, settings = client_settings
     inputs = Inputs()
     client = DrivingControlClient(settings, inputs.queue)
-    epoch, another = uuid4(), uuid4()
     # Start offline. The current driver may control only its original vehicle.
     assert client.request_start_control() and client.state == "waiting_channel"
-    def route(revision, epoch, principal):
+    def route(revision, principal):
         client._event(client._generation, "control_route",
-                      {"revision": revision, "epoch": str(epoch) if epoch else None,
-                       "vehicle_principal": principal})
+                      {"revision": revision, "epoch": None,
+                       "vehicle_principal": principal, "request_id": None})
 
-    route(1, epoch, "original")
-    route(3, None, None)
-    route(2, another, "new")
+    route(1, "original")
+    route(3, None)
+    route(2, "new")
     assert client.control_requested and client.epoch is None
-    route(4, another, "new")
+    route(4, "new")
     assert not client.control_requested and client.state == "vehicle_changed" and not client.armed
     assert client.request_start_control()  # A deliberate new click can select the new target.
 
@@ -380,6 +381,7 @@ async def test_automatic_recovery_ignores_stale_routes_and_stops_on_target_chang
 ])
 async def test_registration_refusal_cannot_send_controls(client_settings, monkeypatch, reason, state, requested):
     from contextlib import asynccontextmanager
+
     from rd_quic.framing import RpcError
 
     @asynccontextmanager
@@ -437,6 +439,7 @@ async def test_no_execution_ack_causes_driver_release_and_vehicle_failsafe(
         await until(lambda: ("retrying", "execution_confirmation_expired") in statuses)
         inputs.enabled = False
         await until(lambda: not driver.armed and controller.commands[-1] == (0, 0))
+        await until(lambda: not driver.control_requested)
     finally:
         for task in tasks:
             task.cancel()
@@ -566,11 +569,11 @@ async def test_blocked_actuator_does_not_block_independent_stop_or_invalidate_ne
         inputs.enabled = False
         release.set()
         await until(lambda: not driver.armed and controller.commands[-1] == (0, 0))
+        await until(lambda: not driver.control_requested)
         assert driver.epoch != previous or not driver.armed
         inputs.throttle, inputs.enabled = 0, True
-        if not driver.control_requested:
-            # A concrete REJECTED result from the blocked adapter is terminal.
-            await until(driver.request_start_control)
+        # A concrete REJECTED result from the blocked adapter is terminal.
+        assert driver.request_start_control()
         await until(lambda: driver.armed)
         assert vehicle.epoch != previous
     finally:
