@@ -10,7 +10,7 @@ def test_input_feedback_groups_and_readable_chassis_codes(legacy_python):
         app = QApplication([])
         panel = ControlPanel()
         panel.resize(300, 600)
-        assert panel._command_state.get_value() == '未收到'
+        assert panel._command_state.get_value() == '未连通'
         assert panel._command_delay.get_value() == '--'
         for theme in ('modern_glass', 'dark_tech'):
             panel.apply_theme(UIFactory.set_theme(theme))
@@ -42,7 +42,7 @@ def test_input_feedback_groups_and_readable_chassis_codes(legacy_python):
         assert panel._input_stats['throttle'].get_value() == '75'
         panel.set_local_input(None)
         assert all(item.get_value() == '--' for item in panel._input_stats.values())
-        assert panel._command_state.get_value() == '收到'
+        assert panel._command_state.get_value() == '已连通'
         assert panel._command_delay.get_value() == '35'
         panel.close()
     """)
@@ -215,7 +215,7 @@ def test_input_ack_and_feedback_have_independent_original_deadlines(legacy_pytho
         old = ControlInput(0.1, 0, 0.2, time.monotonic() - 0.05, 1234)
         worker._execution(old, None, 60)
         assert window._command_deadline == old.sampled_at + 0.3
-        assert panel._command_state.get_value() == '收到'
+        assert panel._command_state.get_value() == '已连通'
         assert panel._command_delay.get_value() == '60'
         assert panel._input_stats['throttle'].get_value() == '75'
         feedback()
@@ -224,20 +224,20 @@ def test_input_ack_and_feedback_have_independent_original_deadlines(legacy_pytho
         assert panel._vehicle_note.text() == '反馈：实时，部分字段未知'
         window._command_deadline = time.monotonic() - 1
         window._expire_telemetry()
-        assert panel._command_state.get_value() == '未收到'
+        assert panel._command_state.get_value() == '未连通'
         assert panel._command_delay.get_value() == '--'
         assert panel._input_stats['throttle'].get_value() == '75'
         window.video_gate.invalidate()
         worker._execution(old, None, 60)
         assert window._command_deadline == old.sampled_at + 0.3
-        assert panel._command_state.get_value() == '收到'
+        assert panel._command_state.get_value() == '已连通'
         assert panel._vehicle_stats['speed_mps'].get_value() == '0'
         window._on_quic_status_changed(False, '离线')
         assert panel._vehicle_stats['speed_mps'].get_value() == '--'
         assert panel._input_stats['throttle'].get_value() == '75'
         # Qt queuing never grants old input or ACKs a fresh lifetime.
         worker._execution(ControlInput(0.9, 0, 0, time.monotonic() - 1, 1234), None, 1)
-        assert panel._command_state.get_value() == '未收到'
+        assert panel._command_state.get_value() == '未连通'
         assert panel._command_delay.get_value() == '--'
         window._bridge.local_input_changed.emit(state(age=1))
         assert panel._input_stats['throttle'].get_value() == '--'

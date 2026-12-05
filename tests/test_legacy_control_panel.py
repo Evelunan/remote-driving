@@ -6,15 +6,15 @@ def test_panel_shows_command_reply_without_vehicle_feedback(legacy_python):
         from rd_driving.ui.widgets.control_panel import ControlPanel
         app = QApplication([])
         panel = ControlPanel()
-        assert panel._command_state.get_value() == '未收到'
+        assert panel._command_state.get_value() == '未连通'
         assert panel._command_delay.get_value() == '--'
         panel.set_command_status(35)
-        assert panel._command_state.get_value() == '收到'
+        assert panel._command_state.get_value() == '已连通'
         assert panel._command_delay.get_value() == '35'
         assert any('反馈未接入' in item.text() for item in panel.findChildren(QLabel))
         assert all(item.get_value() == '--' for item in panel._vehicle_stats.values())
         panel.clear_command_status()
-        assert panel._command_state.get_value() == '未收到'
+        assert panel._command_state.get_value() == '未连通'
         assert panel._command_delay.get_value() == '--'
         panel.close()
     """)

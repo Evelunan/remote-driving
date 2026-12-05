@@ -148,10 +148,10 @@ class ControlPanel(QFrame):
             "steering": StatItem("转向输入", "%"),
         }
         self._input_stats["brake"].setToolTip("制动输入转换为零速请求。")
-        self._command_state = StatItem("指令状态")
+        self._command_state = StatItem("指令通道")
         self._command_state.setToolTip(
-            "收到表示车辆端控制接口处理成功并回复；未收到表示当前没有有效回复。"
-            "车辆实际状态请看车辆反馈。"
+            "已连通表示收到车辆端控制接口的有效指令回执；"
+            "未连通表示当前没有新鲜回执。车辆实际状态请看车辆反馈。"
         )
         self._command_delay = StatItem("指令延迟", "ms")
         self._command_delay.setToolTip("驾驶端输入采样到收到车辆端处理回复的耗时。")
@@ -332,9 +332,9 @@ class ControlPanel(QFrame):
             self._action_buttons["quic"].setEnabled(text != "连接中")
 
     def set_command_status(self, elapsed_ms):
-        self._command_state.set_value("收到")
+        self._command_state.set_value("已连通")
         self._command_delay.set_value(elapsed_ms)
 
     def clear_command_status(self):
-        self._command_state.set_value("未收到")
+        self._command_state.set_value("未连通")
         self._command_delay.set_value(None)

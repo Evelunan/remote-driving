@@ -362,9 +362,9 @@ def test_gui_settings_and_login_close_without_uninitialized_thread(legacy_python
         assert window._stats_timer.interval() == 777
         assert window._multi_video_widget._stale_after_s == 0.222
         window._services_running = True
-        assert window._control_panel._command_state.get_value() == '未收到'
+        assert window._control_panel._command_state.get_value() == '未连通'
         window._on_quic_status_changed(False, "离线")
-        assert window._control_panel._command_state.get_value() == '未收到'
+        assert window._control_panel._command_state.get_value() == '未连通'
         window._login_page.close()
         window.close()
         app.processEvents()
