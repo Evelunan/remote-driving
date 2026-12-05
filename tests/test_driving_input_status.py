@@ -173,6 +173,12 @@ def test_input_status_text_and_online_indicator(legacy_python):
             worker._status(state)
             assert control[-1] == (state, text)
             assert received[-1] == (True, '已认证')
+        worker._status('takeover_failed', 'local_begin_RuntimeError')
+        assert control[-1] == (
+            'takeover_failed', '车辆接管失败：车辆本地接管服务不可用')
+        worker._status('takeover_failed', 'new_internal_failure')
+        assert control[-1] == (
+            'takeover_failed', '车辆接管失败：请检查车辆状态后重试')
         worker._connection_status(False, 'protocol_upgrade_required')
         assert received[-1] == (False, '控制协议不兼容，请同步升级')
     """,

@@ -43,6 +43,28 @@ STATUS_TEXT = {
     "disconnected": "离线",
 }
 
+TAKEOVER_FAILURE_TEXT = {
+    "local_begin_RuntimeError": "车辆本地接管服务不可用",
+    "local_begin_TimeoutError": "车辆本地接管服务响应超时",
+    "local_rejected": "车辆拒绝接管请求",
+    "invalid_local_generation": "车辆接管状态无效",
+    "manager_shutting_down": "车辆进程管理器正在关闭",
+    "remote_control_busy": "车辆正在处理其他接管请求",
+    "takeover_busy": "车辆正在处理其他接管请求",
+    "command_mux_stop_failed": "车辆导航控制停止失败",
+    "measured_stop_timeout": "未能确认车辆已静止",
+    "navigation_shutdown_failed": "车辆导航进程停止失败",
+    "ownership_not_released": "底盘控制权未释放",
+    "remote_control_start_failed": "车辆远控链路启动失败",
+    "remote_control_lease_expired": "车辆远控租约已过期",
+    "takeover_timeout": "车辆接管等待超时",
+    "missing_request_id": "接管请求状态无效",
+    "invalid_takeover": "接管请求无效",
+    "invalid_takeover_state": "车辆接管状态无效",
+    "access_denied": "没有车辆控制权限",
+    "role_denied": "当前身份不能控制车辆",
+}
+
 
 class ControlSystemThread(QThread):
     def __init__(self, signal_bridge, settings):
@@ -67,7 +89,9 @@ class ControlSystemThread(QThread):
                 "protocol_upgrade_required": "控制协议不兼容",
             }.get(detail, text)
         elif state == "takeover_failed" and detail:
-            text = f"车辆接管失败：{detail}"
+            logger.warning("Vehicle takeover failed reason=%s", detail)
+            reason = TAKEOVER_FAILURE_TEXT.get(detail, "请检查车辆状态后重试")
+            text = f"车辆接管失败：{reason}"
         self._safe_emit("control_status_changed", state, text)
         if state == "active" and detail:
             self._safe_emit("control_target_changed", detail)
